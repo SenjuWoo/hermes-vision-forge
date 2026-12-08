@@ -16,6 +16,9 @@ def _settings_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--image-max-tokens", type=int, help=f"image token cap (default {DEFAULTS['image_max_tokens']})")
     p.add_argument("--idle-sleep", type=int, dest="sleep_idle_seconds",
                    help=f"unload weights from VRAM after N idle seconds, 0 = never (default {DEFAULTS['sleep_idle_seconds']})")
+    p.add_argument("--hermes-profiles", metavar="all|NAME,NAME",
+                   help="Hermes profiles whose auxiliary.vision uses the local model (default all); "
+                        "e.g. creative,sillytavern keeps UI/code profiles on their provider's vision")
     p.add_argument("--load-mode", choices=["auto", "mmap", "none", "dio"],
                    help="llama.cpp model loading mode (default: recorded / auto)")
 
@@ -27,6 +30,12 @@ def _apply_settings(rec: dict, args) -> list[str]:
         if v is not None and rec.get(k) != v:
             rec[k] = None if (k == "load_mode" and v == "auto") else v
             changed.append(k)
+    hp = getattr(args, "hermes_profiles", None)
+    if hp is not None:
+        names = None if hp.strip().lower() in ("all", "*", "") else sorted({n.strip() for n in hp.split(",") if n.strip()})
+        if rec.get("hermes_profiles") != names:
+            rec["hermes_profiles"] = names
+            changed.append("hermes_profiles")
     if rec["image_min_tokens"] > rec["image_max_tokens"]:
         raise SystemExit("--image-min-tokens must not exceed --image-max-tokens")
     return changed
@@ -35,7 +44,7 @@ def _apply_settings(rec: dict, args) -> list[str]:
 def cmd_install(args) -> int:
     from .download import download_model, ensure_runtime
     from .gpu import gpu_vram_mib, pick_quant
-    from .hermes import configure, profiles
+    from .hermes import configure, profiles, targets
     from .register import register
     from .server import server_flags, start_server, stop_server
     from .smoke import smoke_test
@@ -51,12 +60,12 @@ def cmd_install(args) -> int:
     changed = _apply_settings(rec, args)
     if args.dry_run:
         log("dry run: would download/verify model + llama.cpp, start the server, wire "
-            f"{len(profiles())} Hermes profile(s), register MCP clients, and run the smoke test")
+            f"{len(targets(rec))} Hermes profile(s), register MCP clients, and run the smoke test")
         return 0
     cache = rec.get("verified") or {}
     download_model(quant, cache)
     ensure_runtime()
-    swap = rec.get("quant") not in (None, quant) or bool(changed)
+    swap = rec.get("quant") not in (None, quant) or any(k != "hermes_profiles" for k in changed)
     rec.update({"quant": quant, "main_gguf": art.name, "mmproj": MMPROJ.name, "verified": cache})
     rec["server_flags"] = server_flags(rec)
     save_record(rec)
@@ -107,14 +116,15 @@ def cmd_set(args) -> int:
     if not changed:
         log("nothing to change")
         return 0
-    was_up = server_up(dict(rec, port=old_port)) or bool(port_pids(old_port))
+    server_keys = [k for k in changed if k != "hermes_profiles"]
+    was_up = bool(server_keys) and (server_up(dict(rec, port=old_port)) or bool(port_pids(old_port)))
     if was_up:
         stop_server(dict(rec, port=old_port))
     rec["server_flags"] = server_flags(rec)
     save_record(rec)
     rec = load_record()
     log(f"updated: {', '.join(changed)}")
-    if "port" in changed and profiles():
+    if ("port" in changed or "hermes_profiles" in changed) and profiles():
         configure(rec)
     if was_up:
         log(start_server(rec))

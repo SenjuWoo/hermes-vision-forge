@@ -308,6 +308,8 @@ class Regressions(unittest.TestCase):
         p(server, "busy", lambda port: None)
         p(server, "kill", lambda pid: killed.append(pid))
         p(server, "SLOTS_UNKNOWN_GRACE_S", 30)
+        p(server, "backroom_gpu_lock", lambda: None)
+        p(server, "live_text_leases", lambda: 0)
         p(server.time, "sleep", lambda s: None)
         with self.assertRaises(RuntimeError):  # gives up (GPU busy) instead of killing
             server.make_room(dict(common.DEFAULTS, quant="q8_0"), wait_idle_s=0.2)
@@ -377,6 +379,129 @@ class Regressions(unittest.TestCase):
             hermes.restore(rec)
             self.assertIn("half", sets)
             self.assertNotIn("user", sets)
+
+
+class Lessons(unittest.TestCase):
+    """Folded-in lessons from Backroom-Forge (2026-12-08)."""
+
+    def test_local_urlopen_ignores_proxy_env(self):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        for k in ("HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"):
+            if k in os.environ:
+                self.addCleanup(os.environ.__setitem__, k, os.environ.pop(k))
+            else:
+                self.addCleanup(os.environ.pop, k, None)
+        os.environ["HTTP_PROXY"] = os.environ["http_proxy"] = "http://127.0.0.1:9"  # dead proxy
+        common._LOCAL_OPENER = None
+        url = f"http://127.0.0.1:{srv.server_port}/health"
+        with common.local_urlopen(url, timeout=5) as r:
+            self.assertEqual(r.read(), b"ok")
+
+    def test_live_text_leases(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Patch(self)
+            p(server, "backroom_root", lambda: Path(td))
+            leases = Path(td) / ".runtime" / "leases"
+            leases.mkdir(parents=True)
+            stale = leases / "text-1-dead.lease"
+            stale.write_bytes(b"")
+            live = leases / "text-2-live.lease"
+            with common.FileLock(live):  # a live owner holds byte 0
+                self.assertEqual(server.live_text_leases(), 1)
+            self.assertFalse(stale.exists())  # dead owner's lease is cleaned up
+
+    def test_make_room_waits_on_a_live_lease(self):
+        with tempfile.TemporaryDirectory() as td:
+            p, killed = Patch(self), []
+            p(server, "gpu_used_free_mib", lambda: (15000, 1000))
+            p(server, "port_pids", lambda port: [4242])
+            p(server, "is_llama", lambda pid: True)
+            p(server, "busy", lambda port: False)  # idle on /slots...
+            p(server, "live_text_leases", lambda: 1)  # ...but its caller holds a lease
+            p(server, "backroom_gpu_lock", lambda: Path(td) / "gpu.lock")
+            p(server, "spawned_by_backroom", lambda: False)
+            p(server, "kill", lambda pid: killed.append(pid))
+            p(server.time, "sleep", lambda s: None)
+            with self.assertRaises(RuntimeError):
+                server.make_room(dict(common.DEFAULTS, quant="q8_0"), wait_idle_s=0.2)
+            self.assertEqual(killed, [])
+
+    def test_make_room_skips_the_lock_when_backroom_is_the_parent(self):
+        with tempfile.TemporaryDirectory() as td:
+            p, killed = Patch(self), []
+            lock = Path(td) / "gpu.lock"
+            p(server, "gpu_used_free_mib", lambda: (15000, 1000))
+            p(server, "port_pids", lambda port: [4242] if not killed else [])
+            p(server, "is_llama", lambda pid: True)
+            p(server, "busy", lambda port: False)
+            p(server, "live_text_leases", lambda: 0)
+            p(server, "backroom_gpu_lock", lambda: lock)
+            p(server, "spawned_by_backroom", lambda: True)
+            p(server, "kill", lambda pid: killed.append(pid))
+            p(server.time, "sleep", lambda s: None)
+            with common.FileLock(lock):  # held by the Backroom parent
+                server.make_room(dict(common.DEFAULTS, quant="q8_0"), wait_idle_s=0.6)
+            self.assertEqual(killed, [4242])
+
+    def test_make_room_gives_up_while_backroom_holds_its_gpu_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            p, killed = Patch(self), []
+            lock = Path(td) / "gpu.lock"
+            p(server, "gpu_used_free_mib", lambda: (15000, 1000))
+            p(server, "port_pids", lambda port: [4242])
+            p(server, "is_llama", lambda pid: True)
+            p(server, "busy", lambda port: False)
+            p(server, "live_text_leases", lambda: 0)
+            p(server, "backroom_gpu_lock", lambda: lock)
+            p(server, "spawned_by_backroom", lambda: False)
+            p(server, "kill", lambda pid: killed.append(pid))
+            with common.FileLock(lock):  # Backroom mid-swap
+                with self.assertRaises(RuntimeError):
+                    server.make_room(dict(common.DEFAULTS, quant="q8_0"), wait_idle_s=0.6)
+            self.assertEqual(killed, [])
+
+
+class DeclaredProfiles(unittest.TestCase):
+    def test_configure_wires_only_the_declared_set_and_unwires_the_rest(self):
+        with tempfile.TemporaryDirectory() as td:
+            p, sets = Patch(self), []
+            rec = dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1", hermes_profiles=["creative"])
+            want = hermes.desired(rec)
+            vis = {"creative": {"provider": "auto"}, "code": dict(want)}  # code was wired by an old install
+            cfgs = []
+            for n in vis:
+                c = Path(td) / n / "config.yaml"
+                c.parent.mkdir()
+                c.write_text("x: 1\n", encoding="utf-8")
+                cfgs.append((n, c))
+            p(hermes, "HERMES_PRIOR_PATH", Path(td) / "prior.json")
+            p(hermes, "profiles", lambda: cfgs)
+            p(hermes, "read_vision", lambda c: dict(vis[c.parent.name]))
+
+            def cs(c, key, value):
+                vis[c.parent.name][key.rsplit(".", 1)[1]] = value
+                sets.append(c.parent.name)
+            p(hermes, "config_set", cs)
+            hermes.configure(rec)
+            self.assertTrue(hermes.is_wired(vis["creative"], rec))
+            self.assertFalse(hermes.is_wired(vis["code"], rec))
+            self.assertEqual(vis["code"]["provider"], "auto")  # Hermes default (no recorded prior)
+            rep = {r["profile"]: r for r in hermes.wiring_report(rec)}
+            self.assertTrue(rep["creative"]["declared"])
+            self.assertFalse(rep["code"]["declared"])
 
 
 if __name__ == "__main__":

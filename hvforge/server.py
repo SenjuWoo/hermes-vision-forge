@@ -13,6 +13,7 @@ vision layers that do not fit to the CPU.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -22,8 +23,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from .common import (MMPROJ, MODEL_ALIAS, MODELS_DIR, RUNTIME_DIR, SERVER_LOG, SERVER_STATE_PATH, FileLock,
-                     atomic_write_json, base_url, load_record, log, read_json, rotate, run)
+from .common import (MMPROJ, MODEL_ALIAS, MODELS_DIR, ROOT, RUNTIME_DIR, SERVER_LOG, SERVER_STATE_PATH, FileLock,
+                     atomic_write_json, base_url, load_record, local_urlopen, log, read_json, rotate, run)
 from .download import ensure_runtime
 from .gpu import gpu_used_free_mib, need_mib
 
@@ -36,7 +37,7 @@ SLOTS_UNKNOWN_GRACE_S = 60  # /slots unreadable this long -> assume idle
 def health(port: int, timeout: float = 3) -> str:
     """'ok' (serving), 'loading' (503), or 'down' (nothing answering)."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
+        with local_urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
             return "ok" if r.status == 200 else "down"
     except urllib.error.HTTPError as e:
         return "loading" if e.code == 503 else "down"
@@ -186,7 +187,7 @@ def busy(port: int) -> bool | None:
     if state == "down":
         return False
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/slots", timeout=5) as r:
+        with local_urlopen(f"http://127.0.0.1:{port}/slots", timeout=5) as r:
             slots = json.loads(r.read())
         return any(s.get("is_processing") for s in slots) if isinstance(slots, list) else None
     except Exception:
@@ -209,11 +210,86 @@ def make_room(rec: dict, wait_idle_s: int = 600) -> str:
         log(f"HERMES_VISION_NO_SWAP=1: sharing the GPU with Backroom ({free} MiB free, ~{need} MiB needed) — "
             "llama.cpp --fit offloads what does not fit to the CPU (slower answers)")
         return "shared GPU (partial offload)"
+    lock_path = backroom_gpu_lock()
+    if lock_path and spawned_by_backroom():
+        # Backroom runs `hermes_vision.py start` while it holds its GPU lock:
+        # we are already serialised under it, and waiting on our own parent's
+        # lock would deadlock until both sides time out.
+        lock_path = None
+    try:
+        # Backroom-Forge starts/swaps its brains under this lock and takes a
+        # request lease under it too: holding it means no new consult can
+        # slip in between our idle check and the kill.
+        with (FileLock(lock_path, timeout=wait_idle_s) if lock_path else contextlib.nullcontext()):
+            return _evict_backroom_text(need, free, wait_idle_s)
+    except TimeoutError:
+        raise RuntimeError(f"GPU busy: Backroom held its GPU lock for {wait_idle_s}s (starting or swapping a "
+                           "model) — retry when it is idle") from None
+
+
+def spawned_by_backroom() -> bool:
+    """True when Backroom-Forge launched this process (it then holds its GPU
+    lock for us). BACKROOM_GPU_LOCK_HELD=1 says so explicitly; otherwise the
+    parent's command line is checked."""
+    if os.environ.get("BACKROOM_GPU_LOCK_HELD") == "1":
+        return True
+    try:
+        return "backroom.py" in pid_cmdline(os.getppid()).lower()
+    except Exception:
+        return False
+
+
+def backroom_root() -> Path | None:
+    env = os.environ.get("HERMES_VISION_BACKROOM_ROOT")
+    root = Path(env) if env else ROOT.parent / "Backroom-Forge"
+    return root if root.is_dir() else None
+
+
+def backroom_gpu_lock() -> Path | None:
+    root = backroom_root()
+    return root / ".runtime" / "gpu.lock" if root else None
+
+
+def live_text_leases() -> int:
+    """Backroom marks each in-flight (or about-to-start) text request with a
+    lease file whose byte 0 is locked by the live owner. A lease we can lock
+    belongs to a dead process: remove it. Mirrors Backroom's live_leases()."""
+    root = backroom_root()
+    lease_dir = root / ".runtime" / "leases" if root else None
+    if not lease_dir or not lease_dir.is_dir():
+        return 0
+    live = 0
+    for p in lease_dir.glob("text-*.lease"):
+        try:
+            with FileLock(p, timeout=0):
+                pass
+        except TimeoutError:
+            live += 1
+            continue
+        except OSError:
+            live += 1  # cannot even open it: in use
+            continue
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return live
+
+
+def _evict_backroom_text(need: int, free: int, wait_idle_s: int) -> str:
+    holders = [p for p in port_pids(BACKROOM_TEXT_PORT) if is_llama(p)]
+    if not holders:  # it went away while we waited for the lock
+        return ""
     t0, last, unknown_since = time.time(), -1e9, None
     while True:
+        if live_text_leases():
+            # A loaded-but-idle text server whose caller is about to send its
+            # request looks idle on /slots; the lease says otherwise.
+            state = True
+        else:
+            state = busy(BACKROOM_TEXT_PORT)
         # Evicting a busy server kills another agent's in-flight consult (and
         # its client just restarts it: observed live). Wait; never kill busy.
-        state = busy(BACKROOM_TEXT_PORT)
         if state is False:
             break
         if state is None:
@@ -345,7 +421,7 @@ def server_info(rec: dict | None = None) -> dict:
     info = {"state": health(port), "base_url": base_url(rec), "pids": port_pids(port)}
     if info["state"] == "ok":
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=5) as r:
+            with local_urlopen(f"http://127.0.0.1:{port}/props", timeout=5) as r:
                 props = json.loads(r.read())
             info["model_path"] = props.get("model_path")
             info["build"] = props.get("build_info")

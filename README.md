@@ -49,7 +49,9 @@ wiring is reversible with one `restore` command.
   server that is still loading is adopted instead of duplicated, a sibling
   text server is only swapped out when it is idle, and idle weights leave
   VRAM after 10 minutes and come back on the next request.
-- **Every Hermes profile wired, reversibly.** Only the `auxiliary.vision`
+- **Hermes profiles wired, reversibly.** Every profile by default, or a
+  chosen set (`set --hermes-profiles`), e.g. the creative ones, leaving
+  UI/code profiles on their provider's vision. Only the `auxiliary.vision`
   keys that differ are set (through Hermes' own `config set`, backup
   first); their previous values are recorded and `restore` sets exactly
   those back.
@@ -142,6 +144,7 @@ retry, so scripts can tell.
 | `download [--quant …]` | Only fetch/verify the model and runtime |
 | `start` / `stop` / `restart` | Hidden server start (adopts one already loading) / stop and free VRAM |
 | `set --port --ctx --image-min-tokens --image-max-tokens --idle-sleep --load-mode` | Change a setting; applied to the server and to Hermes |
+| `set --hermes-profiles creative,sillytavern` | Wire only these Hermes profiles (`all` = every profile, the default); the rest keep their provider's vision |
 | `test [--full] [--image FILE --expect word,word]` | Smoke test; `--full` adds the nude photograph probe |
 | `describe` / `verify` | Use the model from a shell (above) |
 | `mcp` | Run the stdio MCP server (what clients launch) |
@@ -159,7 +162,9 @@ equivalents: `INSTALL.bat`, `START-VISION.bat`, `STOP-VISION.bat`
 Environment switches: `HERMES_VISION_NO_AUTOSTART=1` (never start the
 server on demand), `HERMES_VISION_NO_SWAP=1` (share the GPU instead of
 swapping out a sibling server), `HERMES_VISION_PROFILES=default,code`
-(wire only these Hermes profiles), `HERMES_VISION_FILE_LOG=0` (no file log).
+(wire only these Hermes profiles), `HERMES_VISION_FILE_LOG=0` (no file log),
+`HERMES_VISION_BACKROOM_ROOT=<folder>` (Backroom-Forge somewhere other than
+next to this folder).
 
 ## How it works
 
@@ -193,7 +198,9 @@ VRAM. If another llama-server on port 8081 (Backroom-Forge's text model)
 holds the memory, vision waits until it is idle — never interrupting a
 request — then swaps it out; that server reloads itself on its next
 request. `HERMES_VISION_NO_SWAP=1` shares the card instead, at a large
-speed cost (see Honest status).
+speed cost (see Honest status). The swap takes Backroom-Forge's own GPU
+lock and waits on its request leases, so both tools agree on who holds the
+card. Local probes ignore `HTTP_PROXY`.
 
 ### Image sizing
 

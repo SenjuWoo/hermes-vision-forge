@@ -210,9 +210,30 @@ def _parallel(fn, items):
         return list(ex.map(fn, items))
 
 
+def declared(rec: dict) -> set[str] | None:
+    """Profiles the operator chose for local vision (`set --hermes-profiles`);
+    None = every profile. Local vision is the frank witness for adult and
+    explicit pixels; profiles that mostly read UI, code or layout screenshots
+    are better left on their provider's (stronger) vision."""
+    names = rec.get("hermes_profiles")
+    return set(names) if names else None
+
+
+def targets(rec: dict) -> list[tuple[str, Path]]:
+    want = declared(rec)
+    return [p for p in profiles() if want is None or p[0] in want]
+
+
 def configure(rec: dict) -> list[dict]:
-    found = profiles()
+    found = targets(rec)
+    # profiles taken out of the declared set: put back whatever we wired there
+    extra = [p for p in profiles() if p not in found and is_wired(read_vision(p[1]), rec)]
+    if extra:
+        _restore_items(rec, extra)
     if not found:
+        if declared(rec):
+            log(f"none of the declared Hermes profiles exist: {', '.join(sorted(declared(rec)))}")
+            return []
         raise RuntimeError(f"no Hermes configs found under {hermes_root()}")
     prior = read_json(HERMES_PRIOR_PATH, {}) or {}
     # Record every profile's current values BEFORE the first write, so a
@@ -257,6 +278,10 @@ def restore(rec: dict) -> list[str]:
     """Put each wired profile's auxiliary.vision back to its recorded prior
     values (Hermes defaults when nothing was recorded). Profiles pointed
     somewhere else since install are left alone."""
+    return _restore_items(rec, profiles())
+
+
+def _restore_items(rec: dict, items: list[tuple[str, Path]]) -> list[str]:
     prior = read_json(HERMES_PRIOR_PATH, {}) or {}
 
     def one(item):
@@ -277,7 +302,7 @@ def restore(rec: dict) -> list[str]:
                 config_set(cfg, f"auxiliary.vision.{k}", val)
         return name, True, f"[{name}] restored auxiliary.vision ({'recorded values' if name in prior else 'Hermes defaults'})"
 
-    results = _parallel(one, profiles())
+    results = _parallel(one, items)
     for _, _, m in results:
         log(m)
     # Forget only what was put back: profiles outside HERMES_VISION_PROFILES
@@ -294,7 +319,9 @@ def wiring_report(rec: dict) -> list[dict]:
     out = []
     for name, cfg in profiles():
         cur = read_vision(cfg)
-        out.append({"profile": name, "wired": is_wired(cur, rec), "provider": cur.get("provider", ""),
+        want = declared(rec)
+        out.append({"profile": name, "declared": want is None or name in want,
+                    "wired": is_wired(cur, rec), "provider": cur.get("provider", ""),
                     "base_url": cur.get("base_url", ""), "model": cur.get("model", ""),
                     "image_input_mode": image_input_mode(cfg)})
     return out

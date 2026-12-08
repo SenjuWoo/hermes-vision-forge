@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from . import __version__
-from .common import MODEL_ALIAS, base_url, load_record, log
+from .common import MODEL_ALIAS, base_url, load_record, local_urlopen, log
 
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
@@ -118,7 +118,7 @@ def load_image(src: str) -> tuple[str, str]:
 def _post(url: str, payload: dict, timeout: float) -> dict:
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with local_urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 

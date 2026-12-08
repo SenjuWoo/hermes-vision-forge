@@ -156,6 +156,21 @@ def console_python() -> str:
     return str(exe)
 
 
+_LOCAL_OPENER = None
+
+
+def local_urlopen(url_or_req, timeout: float):
+    """urlopen for the loopback llama-servers that ignores HTTP(S)_PROXY:
+    urllib would otherwise route 127.0.0.1 through a configured proxy (unless
+    NO_PROXY lists it) and every health check would report the server down.
+    Remote downloads keep using urllib.request.urlopen (proxy-aware)."""
+    global _LOCAL_OPENER
+    import urllib.request
+    if _LOCAL_OPENER is None:
+        _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return _LOCAL_OPENER.open(url_or_req, timeout=timeout)
+
+
 class FileLock:
     """Cross-process exclusive lock on a file (msvcrt on Windows, fcntl
     elsewhere). Serialises server starts between several MCP instances, the

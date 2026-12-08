@@ -35,6 +35,8 @@ def status_dict(fast: bool = False) -> dict:
         "settings": {k: rec.get(k) for k in ("port", "ctx_size", "image_min_tokens", "image_max_tokens",
                                              "cache_type", "sleep_idle_seconds", "load_mode", "vision_timeout")},
         "hermes": wiring_report(rec),
+        # the bundle doctor follows this declared set (null = every profile)
+        "hermes_profiles": rec.get("hermes_profiles"),
     }
     if not fast:
         out["runtime"]["build"] = runtime_build(exe) if exe else None
@@ -58,7 +60,9 @@ def print_status() -> int:
           f"KV {st['cache_type']}, idle sleep {st['sleep_idle_seconds']}s, load mode {st['load_mode'] or 'auto'}")
     for h in s["hermes"]:
         mode = "" if h["image_input_mode"] == "auto" else f" image_input_mode={h['image_input_mode']}"
-        print(f"Hermes  [{h['profile']}] {'wired' if h['wired'] else 'NOT wired'}"
+        state = ("wired" if h["wired"] else "NOT wired") if h.get("declared", True) else \
+            ("not in set (provider vision)" if not h["wired"] else "wired (outside set)")
+        print(f"Hermes  [{h['profile']}] {state}"
               f" (provider={h['provider'] or '-'}, base_url={h['base_url'] or '-'}){mode}")
     for app, state in s.get("clients", {}).items():
         print(f"Client  {app}: {state}")
@@ -127,9 +131,15 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
     if not rep:
         add("hermes", "warn", "no Hermes profiles found", "install Hermes Agent, then: python hermes_vision.py configure")
     else:
-        unwired = [h["profile"] for h in rep if not h["wired"]]
-        add("hermes wiring", "ok" if not unwired else "warn",
-            f"{len(rep) - len(unwired)}/{len(rep)} profiles wired" + (f"; not: {', '.join(unwired)}" if unwired else ""),
+        decl = [h for h in rep if h["declared"]]
+        unwired = [h["profile"] for h in decl if not h["wired"]]
+        stray = [h["profile"] for h in rep if not h["declared"] and h["wired"]]
+        scope = ("all profiles" if len(decl) == len(rep) else
+                 f"declared set {', '.join(h['profile'] for h in decl)} (others keep their provider's vision)")
+        add("hermes wiring", "ok" if not unwired and not stray else "warn",
+            f"{len(decl) - len(unwired)}/{len(decl)} wired; {scope}"
+            + (f"; not wired: {', '.join(unwired)}" if unwired else "")
+            + (f"; wired outside the set: {', '.join(stray)}" if stray else ""),
             "python hermes_vision.py configure")
         native = [h["profile"] for h in rep if h["image_input_mode"] == "native"]
         if native:

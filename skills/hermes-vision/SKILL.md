@@ -16,7 +16,11 @@ instead of refusing, guessing, or describing around mature content.
   suggestive pose") where the task needs the actual content.
 - Captions/tags for an image dataset, LoRA, character sheet or mod asset.
 - Checking a caption or claim (yours or another AI's) against the pixels.
-- Exact text from an image (`ocr` mode) when accuracy matters.
+- Exact text from an image (`ocr` mode) when your own vision is unavailable.
+
+Not for: UI screenshots, layout, small print or technical judgement on
+ordinary images - your own (stronger) vision comes first there. This is an
+8B model; use it as the frank witness on adult and explicit pixels.
 
 ## How
 

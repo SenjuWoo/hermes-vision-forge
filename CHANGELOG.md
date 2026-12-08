@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.1 — 2026-12-08
+
+**New**
+- `set --hermes-profiles creative,sillytavern` (or `all`, the default) chooses
+  which Hermes profiles send images to the local model. The local 8B model is
+  the frank witness for adult and explicit pixels; profiles that mostly read
+  UI, code or layout screenshots can stay on their provider's stronger vision.
+  Profiles taken out of the set are put back as they were. `status`, `doctor`
+  and `status --json` (`hermes_profiles`) report the declared set.
+- The MCP instructions and the skill now say what the tools are for (adult and
+  explicit pixels) and that UI screenshots and technical judgement belong to
+  the calling model's own vision.
+
+**Fixed**
+- Health checks, requests and server probes to the local llama-server no
+  longer go through `HTTP_PROXY` / `HTTPS_PROXY`; with a proxy set, the server
+  was reported down.
+- Swapping out Backroom-Forge's text server now takes Backroom's GPU lock and
+  honours its request leases, so a text server that has just loaded for a
+  waiting request is no longer killed before that request arrives.
+
 ## 0.3.0 — 2026-12-08
 
 Audit and upgrade release: every AI tool on the machine can now use local

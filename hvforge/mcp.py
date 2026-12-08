@@ -130,9 +130,11 @@ def handle(req: dict) -> dict | None:
                 "protocolVersion": asked if asked in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0],
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": MCP_NAME, "version": __version__},
-                "instructions": ("Local uncensored image understanding on the user's GPU. Call vision_describe "
-                                 "for any image that needs a frank description (mature content included) and "
-                                 "vision_verify to check another model's caption."),
+                "instructions": ("Local uncensored image understanding on the user's GPU: the frank witness for adult, "
+                                 "explicit, nude, sexual or graphic pixels. Call vision_describe when an image needs a "
+                                 "frank description your own vision would refuse or soften, and vision_verify to check "
+                                 "another model's caption of such an image. It is an 8B model: for UI screenshots, "
+                                 "layout, small text and technical judgement your own (stronger) vision comes first."),
             }
         elif method == "ping":
             result = {}
