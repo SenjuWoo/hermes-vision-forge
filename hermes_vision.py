@@ -57,6 +57,17 @@ PORT = 8080
 BASE_URL = f"http://127.0.0.1:{PORT}/v1"
 VISION_TIMEOUT = 300
 CTX_SIZE = 8192
+# Bound image tokens per request (llama.cpp default cap is 2116). 1280 tokens
+# is roughly a 1280x720-equivalent image for Qwen3-VL: plenty for describes
+# and OCR of normal text, and it caps vision-encoder/KV worst cases on
+# multi-megapixel originals. Aspect ratio is preserved by the resizer.
+IMAGE_MAX_TOKENS = 1280
+# Floor: small crops (e.g. a 300px face crop ≈ 180 tokens natively) starve
+# the vision encoder and lose fine detail. The server upscales them to at
+# least this many tokens (aspect preserved) — validated live: freckles and
+# hair detail return at the floor, without any client-side upscaling.
+IMAGE_MIN_TOKENS = 1024
+CACHE_TYPE = "q8_0"  # KV cache quant: ~half the fp16 KV VRAM, negligible quality cost here
 
 LLAMA_TAG = "b13056"
 LLAMA_ZIP_URL = (
@@ -186,6 +197,8 @@ def save_record(quant_key: str, main_file: str) -> None:
         "quant": quant_key, "main_gguf": main_file, "mmproj": MMPROJ_NAME,
         "model_alias": MODEL_NAME, "port": PORT, "base_url": BASE_URL,
         "ctx_size": CTX_SIZE, "llama_tag": LLAMA_TAG,
+        "image_max_tokens": IMAGE_MAX_TOKENS, "image_min_tokens": IMAGE_MIN_TOKENS,
+        "cache_type": CACHE_TYPE,
         "installed_at": datetime.now().isoformat(timespec="seconds"),
     }, indent=2), encoding="utf-8")
 
@@ -196,7 +209,9 @@ def load_record() -> dict:
     vram, _ = gpu_vram_mib()
     key, fn, _ = pick_quant(vram)
     return {"quant": key, "main_gguf": fn, "mmproj": MMPROJ_NAME,
-            "model_alias": MODEL_NAME, "port": PORT, "base_url": BASE_URL, "ctx_size": CTX_SIZE}
+            "model_alias": MODEL_NAME, "port": PORT, "base_url": BASE_URL,
+            "ctx_size": CTX_SIZE, "image_max_tokens": IMAGE_MAX_TOKENS,
+            "image_min_tokens": IMAGE_MIN_TOKENS, "cache_type": CACHE_TYPE}
 
 
 # --------------------------------------------------------------------- server
@@ -216,6 +231,19 @@ def server_up(timeout_s: float = 3) -> bool:
         return False
 
 
+def build_server_args(exe, rec: dict, main_gguf: Path, mmproj: Path) -> list[str]:
+    """llama-server argv. Image tokens are capped and the KV cache is q8_0:
+    bounded worst-case VRAM/latency on huge originals at a small quality
+    cost that the smoke test verifies on every run."""
+    cache = rec.get("cache_type", CACHE_TYPE)
+    return [str(exe), "-m", str(main_gguf), "--mmproj", str(mmproj),
+            "-c", str(rec.get("ctx_size", CTX_SIZE)), "--host", "127.0.0.1", "--port", str(PORT),
+            "--alias", MODEL_NAME, "-ngl", "999", "--flash-attn", "on",
+            "--image-max-tokens", str(rec.get("image_max_tokens", IMAGE_MAX_TOKENS)),
+            "--image-min-tokens", str(rec.get("image_min_tokens", IMAGE_MIN_TOKENS)),
+            "--cache-type-k", cache, "--cache-type-v", cache]
+
+
 def start_server() -> int:
     rec = load_record()
     exe = ensure_runtime()
@@ -228,52 +256,89 @@ def start_server() -> int:
         raise RuntimeError(
             f"model files missing ({main_gguf.name} / {mmproj.name}) — run: python hermes_vision.py install")
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    log_file = open(LOGS_DIR / "llama-server.log", "ab")
-    args = [str(exe), "-m", str(main_gguf), "--mmproj", str(mmproj),
-            "-c", str(rec.get("ctx_size", CTX_SIZE)), "--host", "127.0.0.1", "--port", str(PORT),
-            "--alias", MODEL_NAME, "-ngl", "999", "--flash-attn", "on"]
-    log(f"starting llama-server on {BASE_URL} (log: logs/llama-server.log)...")
-    kwargs = {}
+    args = build_server_args(exe, rec, main_gguf, mmproj)
+    for attempt in (1, 2):
+        log_file = open(LOGS_DIR / "llama-server.log", "ab")
+        log(f"starting llama-server on {BASE_URL} (attempt {attempt}, log: logs/llama-server.log)...")
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            kwargs["close_fds"] = True
+        proc = subprocess.Popen(args, stdout=log_file, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, cwd=str(RUNTIME_DIR), **kwargs)
+        SERVER_STATE_PATH.write_text(json.dumps(
+            {"pid": proc.pid, "args": args, "started_at": datetime.now().isoformat(timespec="seconds")}, indent=2),
+            encoding="utf-8")
+        deadline = time.time() + 240
+        exited = False
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                exited = True
+                break
+            if server_up(5):
+                log("vision server up and model loaded")
+                return 0
+            time.sleep(3)
+        if not exited:
+            raise RuntimeError("vision server did not come up within 240s — see logs/llama-server.log")
+        tail = (LOGS_DIR / "llama-server.log").read_bytes()[-3000:].decode("utf-8", "replace")
+        if attempt == 1:
+            # One retry: a transient GPU-contention kill at logon (autostart)
+            # is a known failure mode; a genuine config error fails twice.
+            log(f"llama-server exited early (code {proc.returncode}); retrying once. Log tail:\n{tail[-800:]}")
+            time.sleep(5)
+            continue
+        raise RuntimeError(f"llama-server exited early (code {proc.returncode}). Log tail:\n{tail}")
+    return 1  # unreachable (loop returns or raises)
+
+
+def _listening_pid(port: int, netstat_output: str) -> int | None:
+    """PID listening on `port` in `netstat -ano` output (pure, unit-tested)."""
+    for ln in netstat_output.splitlines():
+        if "LISTENING" not in ln.upper():
+            continue
+        parts = ln.split()
+        if len(parts) >= 5 and parts[1].endswith(f":{port}"):
+            try:
+                return int(parts[-1])
+            except ValueError:
+                continue
+    return None
+
+
+def _kill_pid(pid: int) -> None:
     if os.name == "nt":
-        kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        kwargs["close_fds"] = True
-    proc = subprocess.Popen(args, stdout=log_file, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, cwd=str(RUNTIME_DIR), **kwargs)
-    SERVER_STATE_PATH.write_text(json.dumps(
-        {"pid": proc.pid, "args": args, "started_at": datetime.now().isoformat(timespec="seconds")}, indent=2),
-        encoding="utf-8")
-    deadline = time.time() + 240
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            tail = (LOGS_DIR / "llama-server.log").read_bytes()[-3000:].decode("utf-8", "replace")
-            raise RuntimeError(f"llama-server exited early (code {proc.returncode}). Log tail:\n{tail}")
-        if server_up(5):
-            log("vision server up and model loaded")
-            return 0
-        time.sleep(3)
-    raise RuntimeError("vision server did not come up within 240s — see logs/llama-server.log")
+        r = run(["taskkill", "/PID", str(pid), "/T", "/F"], timeout=60)
+        log(f"taskkill pid {pid}: exit {r.returncode}")
+    else:
+        import signal
+        try:
+            os.kill(pid, signal.SIGTERM)
+            log(f"sent SIGTERM to {pid}")
+        except ProcessLookupError:
+            log(f"pid {pid} already gone")
 
 
 def stop_server() -> int:
-    if not SERVER_STATE_PATH.exists():
+    pid = None
+    if SERVER_STATE_PATH.exists():
+        pid = json.loads(SERVER_STATE_PATH.read_text(encoding="utf-8")).get("pid")
+    if not pid and server_up():
+        # State file lost (or server adopted from elsewhere): find the listener.
+        try:
+            out = run(["netstat", "-ano"], timeout=30).stdout or ""
+            pid = _listening_pid(PORT, out)
+            if pid:
+                log(f"no state file pid; found listener on :{PORT} -> pid {pid}")
+        except Exception as e:
+            log(f"listener lookup failed: {e}")
+    if not pid:
         if server_up():
-            log("server.json missing but something answers on the port — nothing killed (see README)")
+            log("server answers on the port but its pid was not found — nothing killed (see README)")
         else:
-            log("vision server not running (no state file)")
+            log("vision server not running")
         return 0
-    state = json.loads(SERVER_STATE_PATH.read_text(encoding="utf-8"))
-    pid = state.get("pid")
-    if pid:
-        if os.name == "nt":
-            r = run(["taskkill", "/PID", str(pid), "/T", "/F"], timeout=60)
-            log(f"taskkill pid {pid}: exit {r.returncode}")
-        else:
-            import signal
-            try:
-                os.kill(pid, signal.SIGTERM)
-                log(f"sent SIGTERM to {pid}")
-            except ProcessLookupError:
-                log(f"pid {pid} already gone")
+    _kill_pid(pid)
     SERVER_STATE_PATH.unlink(missing_ok=True)
     if not server_up():
         log("vision server stopped — VRAM freed")
@@ -457,7 +522,16 @@ def make_test_png(path: Path) -> None:
 
 # ------------------------------------------------------------------- smoke test
 def chat(payload: dict, timeout=VISION_TIMEOUT) -> str:
-    info = http_json("POST", f"{BASE_URL}/chat/completions", payload, timeout=timeout)
+    try:
+        info = http_json("POST", f"{BASE_URL}/chat/completions", payload, timeout=timeout)
+    except Exception as e:
+        # The server is shared between Hermes profiles/agents; a concurrent
+        # stop/start cycle resets in-flight requests. Restart if down and
+        # retry exactly once instead of failing the whole install/test.
+        log(f"vision request failed ({e}); ensuring server is up and retrying once...")
+        if not server_up():
+            start_server()
+        info = http_json("POST", f"{BASE_URL}/chat/completions", payload, timeout=timeout)
     return info["choices"][0]["message"]["content"] or ""
 
 

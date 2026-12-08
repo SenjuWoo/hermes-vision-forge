@@ -33,6 +33,24 @@ check("quant files aggressive repo",
       hv.QUANTS["q8_0"][0].startswith("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive")
       and hv.MMPROJ_NAME.endswith("mmproj-f16.gguf"))
 
+# Server args: image-token cap + quantized KV bound VRAM on huge originals
+_args = hv.build_server_args(Path("llama-server.exe"), {}, Path("m.gguf"), Path("p.gguf"))
+check("image token cap present",
+      "--image-max-tokens" in _args and _args[_args.index("--image-max-tokens") + 1] == str(hv.IMAGE_MAX_TOKENS))
+check("image token cap in sane range", 1024 <= hv.IMAGE_MAX_TOKENS <= 2048)
+check("kv cache quantized", "--cache-type-k" in _args and "--cache-type-v" in _args
+      and _args[_args.index("--cache-type-k") + 1] == hv.CACHE_TYPE)
+check("image token floor present (small crops upscaled server-side)",
+      "--image-min-tokens" in _args
+      and _args[_args.index("--image-min-tokens") + 1] == str(hv.IMAGE_MIN_TOKENS))
+check("token floor <= cap", hv.IMAGE_MIN_TOKENS <= hv.IMAGE_MAX_TOKENS)
+check("listening pid parse",
+      hv._listening_pid(8080, "  TCP    127.0.0.1:8080         0.0.0.0:0              LISTENING       4242\n"
+                              "  TCP    127.0.0.1:9999         0.0.0.0:0              LISTENING       1111\n") == 4242)
+check("listening pid miss", hv._listening_pid(8080, "  TCP    127.0.0.1:9999  0.0.0.0:0  LISTENING  1111\n") is None)
+check("aspect-preserving: no forced resize dims",
+      not any(a.startswith("--image-") and "token" not in a for a in _args))
+
 # Chart PNG: signature, dimensions, dark text pixels present
 with tempfile.TemporaryDirectory() as td:
     p = Path(td) / "chart.png"

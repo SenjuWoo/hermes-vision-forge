@@ -128,6 +128,23 @@ first. The server binds `127.0.0.1` only; see [SECURITY.md](SECURITY.md).
 Context is capped at 8k — ample for image describes — which keeps the KV
 cache small enough for the budgets above.
 
+### Image sizing
+
+Every image is resized on the server (aspect ratio preserved) into a
+1024–1280 image-token budget, with a q8_0 KV cache:
+
+- **Floor (1024 tokens):** small crops arrive with very few tokens — a
+  300px face crop is ~180 natively — and fine detail (freckles, hair
+  strands, small print) is lost. The server upscales small images to the
+  floor instead; validated live against the same crop at native size,
+  3× client upscale, and original size.
+- **Cap (1280 tokens):** multi-megapixel originals are downscaled to
+  roughly a 1280×720-equivalent token budget instead of the 2116-token
+  llama.cpp default, bounding worst-case encoder/KV memory and latency.
+- The tradeoff is the finest print in huge screenshots: at the cap, very
+  small text can blur. Raise `IMAGE_MAX_TOKENS` in `hermes_vision.py`
+  if you need it, at the cost of the headroom above.
+
 ## Verification
 
 Two different claims, kept separate:

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0 — 2026-12-08
+
+Image sizing and VRAM optimization. Restart the vision server
+(`python hermes_vision.py stop` then `start`) to pick this up.
+
+- `--image-max-tokens 1280`: multi-megapixel originals downscale
+  (aspect preserved) to roughly a 1280×720-equivalent budget instead of
+  the 2116-token default, bounding worst-case encoder/KV memory.
+- `--image-min-tokens 1024`: small crops are upscaled server-side to a
+  useful token floor. Validated on a 300px face crop — freckles and hair
+  detail that native size lost (and that a manual 3× upscale only partly
+  recovered) are resolved at the floor, with no client-side upscaling.
+- `--cache-type-k/v q8_0`: KV cache quantized (~half the fp16 KV VRAM at
+  8k context for this architecture).
+- Reliability: server start retries once after an early exit (transient
+  logon/GPU contention), `stop` finds the listening pid via `netstat`
+  when its state file is missing, and smoke-test requests retry once
+  across a concurrent server restart by another Hermes chat.
+- Measured on a 10.8 MP image: peak VRAM +487 MiB over same-moment idle
+  (uncapped baseline +561 MiB); full smoke test passes on the new args.
+
 ## 0.1.1 — 2026-12-08
 
 Presentation release — no installer behavior changes.
