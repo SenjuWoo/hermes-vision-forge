@@ -14,13 +14,25 @@ and do not include secrets, tokens, or private data in any report.
 
 ## Scope notes
 
-- The local vision server binds to `127.0.0.1` only and has no API key by
-  design (local trusted use). Do not expose port 8080 to a network: anyone
-  who can reach it can use your GPU. If you need remote access, put it
-  behind an authenticated reverse proxy you control.
-- The installer downloads a pinned llama.cpp build and model weights from
-  their official public sources (GitHub releases / Hugging Face) over HTTPS,
-  then runs them locally. Verify the pinned release tag in
-  `hermes_vision.py` if you have any doubt about provenance.
-- Hermes profile configs are backed up before being modified; the installer
-  never prints config contents or secrets.
+- **Loopback only, no API key.** The vision server binds `127.0.0.1` and runs
+  without `--api-key` so local tools (Hermes, the MCP server, sibling tools)
+  can call it. llama-server also answers browser requests from any origin
+  (it logs "CORS allows all origins"), so a web page open on this PC could
+  send it requests and use your GPU. It cannot read your files: it only sees
+  images a caller sends it. Stop the server (`STOP-VISION.bat`) when you do
+  not want it reachable, and never expose port 8080 to a network; put it
+  behind an authenticated reverse proxy if you need remote access.
+- **Pinned, verified downloads.** Model weights are fetched from an exact
+  Hugging Face revision and llama.cpp from an exact ggml-org release tag,
+  over HTTPS; each file is checked against a pinned size and SHA-256
+  (`hvforge/common.py`) before it is used, and runtime ZIP entries are
+  checked for path traversal before extraction.
+- **Config changes are reversible and minimal.** Hermes is changed only
+  through `hermes config set`, after a timestamped backup (two kept per
+  profile); prior `auxiliary.vision` values are recorded (never the API key)
+  so `restore` puts back exactly what was there. AI-client registration
+  backs up each edited config file first; `unregister` removes only the
+  `hermes-vision` entries. Config contents and secrets are never printed.
+- **The MCP server reads only the images it is asked to describe** (local
+  paths, http(s) URLs or data URIs up to 25 MB) and sends them to the local
+  server; nothing leaves the machine except URL fetches the caller asked for.

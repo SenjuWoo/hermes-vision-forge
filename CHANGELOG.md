@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.3.0 — 2026-12-08
+
+Audit and upgrade release: every AI tool on the machine can now use local
+vision, the server shares the GPU safely, and several broken paths are fixed.
+Run `python hermes_vision.py install` again (idempotent: verified files are
+not re-downloaded) and restart your AI apps.
+
+**New**
+- `describe <image...>` (modes `describe`, `caption`, `tags`, `ocr`; `--prompt`,
+  `--json`) and `verify <image> <claim>` from any shell; paths, URLs or data URIs.
+- `mcp`: a stdio MCP server (`vision_describe`, `vision_verify`,
+  `vision_status`, `vision_server`) and `register` / `unregister`, which add it
+  plus a routing skill to Claude Code, Codex, Grok and Kimi (install does this
+  by default; `--no-register` skips it).
+- `doctor` (every check with its fix, `--json`, `--deep` re-hash), `set`
+  (port, context, image-token budget, idle sleep, load mode — stored in the
+  install record and applied to the server and Hermes), `restart`,
+  `uninstall [--purge]`, `--version`.
+- Idle sleep: the server unloads its weights after 10 idle minutes and reloads
+  on the next request, keeping the port (`--idle-sleep 0` turns it off).
+- One automatic retry with a frank system prompt when an answer is a refusal.
+- `HERMES_VISION_PROFILES=default,code` limits Hermes wiring to the named
+  profiles; `HERMES_VISION_NO_AUTOSTART=1` never starts the server on demand.
+- `test --full` adds a real nude photograph probe (the photographic case);
+  `test --image <file> --expect words` probes your own image.
+
+**Fixed**
+- Cold starts failed the install/test: a hard 240 s load deadline met a
+  measured 4-minute cold load. Readiness now follows `/health` (503 while
+  loading) and only a dead process ends the wait.
+- Concurrent starts (two agents, autostart, a sibling tool) spawned duplicate
+  servers that thrashed the disk and VRAM. Starts are serialised by a file
+  lock, a server that is still loading is adopted, and `stop` only kills
+  processes that really are llama-server.
+- GPU sharing with Backroom-Forge's text server: vision waits until that
+  server is idle (never mid-request) before taking the VRAM;
+  `HERMES_VISION_NO_SWAP=1` shares the card instead (partial offload: slow,
+  about 2 tokens/s next to a resident 9B text model). `-ngl 999` was removed
+  so llama.cpp's `--fit` offloads what does not fit instead of aborting.
+  If a load is killed (another tool swapping in its own model), the retry
+  checks free VRAM again instead of reloading into a shared card.
+- Port listeners are found on non-English Windows too (the netstat state word
+  is localized); only llama-server processes are ever stopped.
+- `restore` did nothing when backups had been cleaned up, and by design
+  copied whole stale config files back. It now records each profile's prior
+  `auxiliary.vision` values (before the first write, so a half-failed
+  configure is still restorable) and sets exactly those keys back.
+- `status` took ~6 minutes (30 Hermes CLI calls); it now reads the configs
+  directly (~8 s). `configure` runs profiles in parallel, skips unchanged
+  keys and keeps two backups per profile instead of one per run forever.
+- Downloads are pinned (exact Hugging Face revision, llama.cpp release
+  asset) and verified by size + SHA-256; partial files never look installed;
+  `download --quant` is honoured; a different runtime build is replaced.
+- Smoke-test photos are pinned Commons files (results comparable across
+  runs); unreachable probe images are reported as skipped, not failed.
+- Refusal detection no longer flags ordinary descriptions ("unable to see
+  her face").
+- `INSTALL.bat` no longer claims to install Ollama and finds Python via the
+  `py` launcher; hidden autostart runs log to `logs/hermes-vision.log`.
+
+**Internal**
+- Opt-in integration test (`HVF_HERMES_IT=1`) runs configure -> restore
+  through the real Hermes CLI on throwaway profiles.
+- Code split into the `hvforge/` package (`hermes_vision.py` stays the entry
+  point); unittest suite (units, CLI, MCP protocol) on Python 3.10 and 3.14 in CI.
+- `install.json` gains `server_flags` (for sibling tools that spawn this
+  model) and verified-file hashes; existing keys are unchanged.
+
 ## 0.2.0 — 2026-12-08
 
 Image sizing and VRAM optimization. Restart the vision server

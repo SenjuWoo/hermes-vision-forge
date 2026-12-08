@@ -1,12 +1,25 @@
 @echo off
 REM Hermes-Vision-Forge one-click install.
-REM Double-click: detects your GPU, downloads the model, installs Ollama if
-REM needed, imports the uncensored vision model, wires every Hermes profile,
-REM and runs a vision smoke test. Longest step is the model download.
+REM Detects your GPU, downloads and verifies the uncensored vision model and
+REM the llama.cpp runtime, starts the local vision server, wires every Hermes
+REM profile, registers the vision tools with Claude Code / Codex / Grok / Kimi,
+REM and runs a vision smoke test. The model download is the longest step.
+setlocal
 cd /d "%~dp0"
-where python >nul 2>nul || set "PATH=%LOCALAPPDATA%\Programs\Python\Python314;%PATH%"
-python hermes_vision.py install
+call :findpy || (
+  echo Python 3.10+ was not found. Install it from https://www.python.org/downloads/ and re-run.
+  pause
+  exit /b 1
+)
+%PY% hermes_vision.py install %*
 echo.
-echo Done. If the smoke test passed, restart your Hermes chats (new session)
-echo and attach an image - vision now runs on your own GPU, locally.
+echo If the smoke test passed, start a NEW Hermes chat (and restart other AI apps)
+echo and attach an image - vision now runs on your own GPU.
 pause
+exit /b
+
+:findpy
+for %%P in ("py -3" python python3) do (
+  %%~P -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && (set "PY=%%~P" & exit /b 0)
+)
+exit /b 1

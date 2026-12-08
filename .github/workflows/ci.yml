@@ -15,14 +15,22 @@ jobs:
   checks:
     runs-on: windows-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
-      - name: Compile installer
-        run: python -m py_compile hermes_vision.py
-      - name: Unit checks (quant picker, test-chart PNG, refusal matching)
-        run: python tests/check_units.py
-      - name: Dry-run install plan (no downloads, no GPU needed)
+          python-version: ${{ matrix.python-version }}
+      - name: Compile
+        run: python -m compileall -q hermes_vision.py hvforge tests
+      - name: Unit + CLI + MCP protocol tests (no GPU, no network)
+        run: python -m unittest discover -s tests -v
+      - name: Dry-run install plan
         run: python hermes_vision.py install --dry-run
+      - name: Doctor runs on a clean machine (reports, must not crash)
+        run: |
+          python hermes_vision.py doctor --json > doctor.json
+          python -c "import json; d=json.load(open('doctor.json')); print(d['verdict']); assert d['checks']"

@@ -4,9 +4,11 @@ logs/
 tests_out/
 __pycache__/
 *.gguf
+*.part
 *.bak-hermesvision-*
 # local development paperwork (kept on the maintainer machine, not published)
 PLAN.md
 STATE.md
 WORKSPACE_OWNERSHIP.md
+QUALITY.md
 lessons/

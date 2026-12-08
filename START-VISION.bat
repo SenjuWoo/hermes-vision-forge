@@ -1,7 +1,7 @@
 @echo off
 REM Start the local vision server now (hidden). The logon autostart shortcut
-REM installed by INSTALL.bat does the same thing at sign-in. Hermes loads
-REM images through this server; run STOP-VISION.bat to free the VRAM.
+REM does the same at sign-in. It frees its VRAM by itself after 10 idle
+REM minutes and reloads on the next image; STOP-VISION.bat unloads it now.
 cd /d "%~dp0"
-python hermes_vision.py start
+python hermes_vision.py start || py -3 hermes_vision.py start
 pause

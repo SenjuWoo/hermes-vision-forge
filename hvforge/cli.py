@@ -1,0 +1,276 @@
+"""Command line: python hermes_vision.py <command> [options]."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import __version__
+from .common import DEFAULTS, MMPROJ, QUANTS, load_record, log, save_record
+
+
+def _settings_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--port", type=int, help=f"server port (default {DEFAULTS['port']})")
+    p.add_argument("--ctx", type=int, dest="ctx_size", help=f"context size (default {DEFAULTS['ctx_size']})")
+    p.add_argument("--image-min-tokens", type=int, help=f"image token floor (default {DEFAULTS['image_min_tokens']})")
+    p.add_argument("--image-max-tokens", type=int, help=f"image token cap (default {DEFAULTS['image_max_tokens']})")
+    p.add_argument("--idle-sleep", type=int, dest="sleep_idle_seconds",
+                   help=f"unload weights from VRAM after N idle seconds, 0 = never (default {DEFAULTS['sleep_idle_seconds']})")
+    p.add_argument("--load-mode", choices=["auto", "mmap", "none", "dio"],
+                   help="llama.cpp model loading mode (default: recorded / auto)")
+
+
+def _apply_settings(rec: dict, args) -> list[str]:
+    changed = []
+    for k in ("port", "ctx_size", "image_min_tokens", "image_max_tokens", "sleep_idle_seconds", "load_mode"):
+        v = getattr(args, k, None)
+        if v is not None and rec.get(k) != v:
+            rec[k] = None if (k == "load_mode" and v == "auto") else v
+            changed.append(k)
+    if rec["image_min_tokens"] > rec["image_max_tokens"]:
+        raise SystemExit("--image-min-tokens must not exceed --image-max-tokens")
+    return changed
+
+
+def cmd_install(args) -> int:
+    from .download import download_model, ensure_runtime
+    from .gpu import gpu_vram_mib, pick_quant
+    from .hermes import configure, profiles
+    from .register import register
+    from .server import server_flags, start_server, stop_server
+    from .smoke import smoke_test
+    rec = load_record()
+    total, name = gpu_vram_mib()
+    quant = pick_quant(total, args.quant) if (args.quant or not rec.get("quant")) else rec["quant"]
+    art = QUANTS[quant]
+    log(f"Hermes-Vision-Forge {__version__}")
+    log(f"GPU: {name}, {total} MiB VRAM -> quant {quant} ({art.name}, {art.gb} GB + projector {MMPROJ.gb} GB)")
+    if getattr(args, "ctx_size", None) is None and not rec["exists"]:
+        from .gpu import ctx_for
+        rec["ctx_size"] = ctx_for(quant)
+    changed = _apply_settings(rec, args)
+    if args.dry_run:
+        log("dry run: would download/verify model + llama.cpp, start the server, wire "
+            f"{len(profiles())} Hermes profile(s), register MCP clients, and run the smoke test")
+        return 0
+    cache = rec.get("verified") or {}
+    download_model(quant, cache)
+    ensure_runtime()
+    swap = rec.get("quant") not in (None, quant) or bool(changed)
+    rec.update({"quant": quant, "main_gguf": art.name, "mmproj": MMPROJ.name, "verified": cache})
+    rec["server_flags"] = server_flags(rec)
+    save_record(rec)
+    rec = load_record()
+    if swap:
+        stop_server(rec)  # pick up a new quant/settings
+    log(start_server(rec))
+    if profiles():
+        configure(rec)
+    else:
+        log("no Hermes profiles found — skipping Hermes wiring (run `configure` after installing Hermes)")
+    if not args.no_register:
+        register()
+    if not args.no_autostart:
+        from .autostart import install_autostart
+        install_autostart()
+    rc = smoke_test()
+    log("INSTALL COMPLETE — start a NEW Hermes chat (or restart your AI apps) to use local vision."
+        if rc == 0 else "install finished but the smoke test FAILED — see above")
+    return rc
+
+
+def cmd_download(args) -> int:
+    from .download import download_model, ensure_runtime
+    from .gpu import gpu_vram_mib, pick_quant
+    from .server import server_flags
+    rec = load_record()
+    quant = pick_quant(gpu_vram_mib()[0], args.quant) if (args.quant or not rec.get("quant")) else rec["quant"]
+    cache = rec.get("verified") or {}
+    download_model(quant, cache)
+    ensure_runtime()
+    if not rec.get("quant") or args.quant:
+        rec.update({"quant": quant, "main_gguf": QUANTS[quant].name, "mmproj": MMPROJ.name})
+    rec["verified"] = cache
+    rec["server_flags"] = server_flags(rec)
+    save_record(rec)
+    return 0
+
+
+def cmd_set(args) -> int:
+    from .hermes import configure, profiles
+    from .server import port_pids, server_flags, server_up, start_server, stop_server
+    rec = load_record()
+    if not rec["exists"]:
+        raise SystemExit("not installed yet — run: python hermes_vision.py install")
+    old_port = rec["port"]
+    changed = _apply_settings(rec, args)
+    if not changed:
+        log("nothing to change")
+        return 0
+    was_up = server_up(dict(rec, port=old_port)) or bool(port_pids(old_port))
+    if was_up:
+        stop_server(dict(rec, port=old_port))
+    rec["server_flags"] = server_flags(rec)
+    save_record(rec)
+    rec = load_record()
+    log(f"updated: {', '.join(changed)}")
+    if "port" in changed and profiles():
+        configure(rec)
+    if was_up:
+        log(start_server(rec))
+    return 0
+
+
+def cmd_describe(args) -> int:
+    from .vision import describe, verify
+    if args.cmd == "verify":
+        r = verify(args.image, args.claim, rec=load_record())
+    else:
+        r = describe(args.images, args.prompt or "", args.mode, args.max_tokens, rec=load_record())
+    if args.json:
+        print(json.dumps({k: r.get(k) for k in ("text", "mode", "images", "model", "refused", "retried",
+                                                 "seconds", "server_note")}, indent=2, ensure_ascii=False))
+    else:
+        try:
+            print(r["text"])
+        except UnicodeEncodeError:
+            sys.stdout.buffer.write((r["text"] + "\n").encode("utf-8"))
+    return 2 if r.get("refused") else 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="hermes_vision.py",
+                                 description="Hermes-Vision-Forge: local uncensored vision for Hermes and any AI tool")
+    ap.add_argument("--version", action="version", version=f"Hermes-Vision-Forge {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("install", help="download + verify, start server, wire Hermes, register AI clients, smoke-test")
+    p.add_argument("--quant", choices=list(QUANTS), help="force a quant (default: auto by VRAM, or the installed one)")
+    p.add_argument("--no-autostart", action="store_true", help="skip the logon autostart shortcut")
+    p.add_argument("--no-register", action="store_true", help="skip MCP/skill registration for Claude/Codex/Grok/Kimi")
+    p.add_argument("--dry-run", action="store_true", help="print the plan and exit")
+    _settings_args(p)
+    p = sub.add_parser("download", help="only download/verify the model files and llama.cpp runtime")
+    p.add_argument("--quant", choices=list(QUANTS))
+    p = sub.add_parser("set", help="change server settings (port, ctx, image tokens, idle sleep) and apply them")
+    _settings_args(p)
+    sub.add_parser("configure", help="wire every Hermes profile's auxiliary.vision to the local server")
+    sub.add_parser("start", help="start the vision server (hidden); adopts one that is already loading")
+    sub.add_parser("stop", help="stop the vision server and free its VRAM")
+    sub.add_parser("restart", help="stop, then start the vision server")
+    p = sub.add_parser("test", help="vision smoke test")
+    p.add_argument("--full", action="store_true", help="also probe a real nude photograph (photographic case)")
+    p.add_argument("--image", help="also probe your own image file")
+    p.add_argument("--expect", default="", help="comma-separated words the --image answer must contain")
+    p = sub.add_parser("describe", help="describe image(s) with the local model (prints the answer)")
+    p.add_argument("images", nargs="+", help="image paths, URLs or data URIs")
+    p.add_argument("--mode", choices=["describe", "caption", "tags", "ocr"], default="describe")
+    p.add_argument("--prompt", help="specific question/instruction")
+    p.add_argument("--max-tokens", type=int, default=1024)
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p = sub.add_parser("verify", help="check a caption/claim against an image")
+    p.add_argument("image")
+    p.add_argument("claim")
+    p.add_argument("--json", action="store_true")
+    sub.add_parser("mcp", help="run the stdio MCP server (for AI clients)")
+    p = sub.add_parser("register", help="register the MCP server + skill with Claude Code, Codex, Grok, Kimi")
+    p.add_argument("--apps", help="comma list: claude,grok,codex,kimi,skills (default: all found)")
+    p = sub.add_parser("unregister", help="remove the MCP server + skill from AI clients")
+    p.add_argument("--apps")
+    p = sub.add_parser("status", help="GPU, files, server, Hermes wiring, client registration")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("doctor", help="diagnose problems and print the fix for each")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--deep", action="store_true", help="re-hash the model files (slow)")
+    sub.add_parser("restore", help="put Hermes auxiliary.vision back as it was and remove autostart")
+    p = sub.add_parser("uninstall", help="restore Hermes, unregister clients, stop server, remove autostart")
+    p.add_argument("--purge", action="store_true", help="also delete downloaded models and runtime (~10 GB)")
+    sub.add_parser("version", help="print the version")
+    args = ap.parse_args(argv)
+
+    try:
+        return _dispatch(args)
+    except KeyboardInterrupt:
+        log("interrupted")
+        return 130
+    except Exception as e:
+        log(f"ERROR: {e}")
+        return 1
+
+
+def _dispatch(args) -> int:
+    c = args.cmd
+    if c == "install":
+        return cmd_install(args)
+    if c == "download":
+        return cmd_download(args)
+    if c == "set":
+        return cmd_set(args)
+    if c == "configure":
+        from .hermes import configure
+        configure(load_record())
+        return 0
+    if c in ("start", "stop", "restart"):
+        from .server import start_server, stop_server
+        rec = load_record()
+        if c in ("stop", "restart"):
+            log(stop_server(rec))
+        if c in ("start", "restart"):
+            log(start_server(rec))
+        return 0
+    if c == "test":
+        from .smoke import smoke_test
+        return smoke_test(full=args.full, image=args.image, expect=[w for w in args.expect.split(",") if w.strip()])
+    if c in ("describe", "verify"):
+        return cmd_describe(args)
+    if c == "mcp":
+        from .mcp import serve
+        return serve()
+    if c in ("register", "unregister"):
+        from .register import register
+        apps = {a.strip() for a in args.apps.split(",")} if args.apps else None
+        register(apps, remove=(c == "unregister"))
+        return 0
+    if c == "status":
+        from .doctor import print_status, status_dict
+        if args.json:
+            print(json.dumps(status_dict(), indent=2))
+            return 0
+        return print_status()
+    if c == "doctor":
+        from .doctor import doctor
+        return doctor(args.json, args.deep)
+    if c == "restore":
+        from .autostart import remove_autostart
+        from .hermes import restore
+        restore(load_record())
+        remove_autostart()
+        return 0
+    if c == "uninstall":
+        return cmd_uninstall(args)
+    if c == "version":
+        print(__version__)
+        return 0
+    return 2
+
+
+def cmd_uninstall(args) -> int:
+    import shutil
+    from .autostart import remove_autostart
+    from .common import MODELS_DIR, RUNTIME_DIR
+    from .hermes import profiles, restore
+    from .register import register
+    from .server import stop_server
+    rec = load_record()
+    if profiles():
+        restore(rec)
+    register(remove=True)
+    remove_autostart()
+    log(stop_server(rec))
+    if args.purge:
+        for d in (MODELS_DIR, RUNTIME_DIR):
+            if d.exists():
+                shutil.rmtree(d)
+                log(f"deleted {d}")
+    log("uninstalled" + ("" if args.purge else " (models/ and .runtime/ kept; --purge deletes them)"))
+    return 0

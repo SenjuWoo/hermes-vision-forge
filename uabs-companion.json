@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "hermes-vision-forge",
+  "entry": {
+    "repository": "https://github.com/SenjuWoo/hermes-vision-forge",
+    "install": "INSTALL.bat (python hermes_vision.py install)",
+    "markers": ["hermes_vision.py", "hvforge/cli.py"],
+    "doctor": ["python", "hermes_vision.py", "doctor"],
+    "launchers": ["INSTALL.bat", "START-VISION.bat", "STOP-VISION.bat"],
+    "capabilities": ["describe", "verify", "mcp", "status", "doctor"],
+    "platforms": ["windows"]
+  }
+}
