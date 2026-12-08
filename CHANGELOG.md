@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.1 — 2026-12-08
+
+Presentation release — no installer behavior changes.
+
+- README rebuilt to the house standard: centered hero with descriptive alt
+  text, CI/release/platform/license badges, nav line, "What you get",
+  a tour with real smoke-test imagery (`docs/presentation/`), requirements
+  table, how-it-works diagram, verification section separating CI-proven
+  from rig-proven claims, honest-status limits, troubleshooting, rollback.
+- Releases now ship a ready-to-run ZIP asset (double-click `INSTALL.bat`
+  after extracting) with its SHA-256 in the release notes.
+- CodeQL workflow's checkout pin aligned with the CI workflow (v7.0.1).
+
 ## 0.1.0 — 2026-12-07
 
 First release.
