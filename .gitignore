@@ -5,3 +5,8 @@ tests_out/
 __pycache__/
 *.gguf
 *.bak-hermesvision-*
+# local development paperwork (kept on the maintainer machine, not published)
+PLAN.md
+STATE.md
+WORKSPACE_OWNERSHIP.md
+lessons/
