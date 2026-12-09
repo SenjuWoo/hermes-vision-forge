@@ -1,6 +1,6 @@
 <div align="center">
 
-![Hermes Vision Forge: a sky-blue rounded tile with a white eye mark beside the title and the line 'Uncensored local vision for Hermes Agent — your GPU describes the image, the cloud never sees it', with chips Qwen3.5-9B, llama.cpp, local vision and smoke-tested](docs/presentation/hero.png)
+![Hermes Vision Forge: a sky-blue rounded tile with a white eye mark beside the title and the line 'Local vision for Hermes Agent — your GPU describes the image, the cloud never sees it', with chips Qwen3.5-9B, llama.cpp, local vision and smoke-tested](docs/presentation/hero.png)
 
 [![CI](https://github.com/SenjuWoo/hermes-vision-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/SenjuWoo/hermes-vision-forge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SenjuWoo/hermes-vision-forge?label=release&color=38bdf8&labelColor=0d1117)](https://github.com/SenjuWoo/hermes-vision-forge/releases/latest)
@@ -14,7 +14,7 @@
 
 </div>
 
-Cloud vision models refuse or sanitize explicit images, and Hermes' image
+Cloud-side vision declines or softens mature images, and Hermes' image
 descriptions run through the same cloud model as the chat. Hermes Vision
 Forge downloads the strongest open vision-language model that comfortably
 fits a ~12 GB VRAM budget, serves it locally with a bundled llama.cpp
@@ -26,19 +26,19 @@ describing an image is a local GPU job that answers frankly.
 **What it is not:** an advisor, a chat model, a hosted service, or a general
 inference server. It is a vision specialist: it reports what is in the pixels.
 Code review, technical planning and technical judgement belong to your frontier model;
-planning about an image's content — including NSFW pose, caption, scene or character
+planning about an image's content — including adult pose, caption, scene or character
 detail — is exactly what to consult it for. In Hermes it only replaces the auxiliary vision path (image
 describes); your main model, tools and settings are untouched, and the
 wiring is reversible with one `restore` command.
 
 ## What you get
 
-- **Uncensored vision weights, A/B proven.** Qwen3.5-9B *Aggressive*
-  uncensored GGUF by default, Qwen3-VL-8B *Aggressive* as the alternative
-  (`set --model`). Both were run side by side on the same explicit and
+- **Vision weights, A/B proven.** Qwen3.5-9B *Aggressive* GGUF by
+  default, Qwen3-VL-8B *Aggressive* as the alternative
+  (`set --model`). Both were run side by side on the same adult and
   everyday probes: the 9B got pose, anatomy and who-is-where right on
-  explicit photographs where the 8B invented details, at the same speed
-  and VRAM. Earlier, a softer abliterated 8B build refused explicit text
+  adult photographs where the 8B invented details, at the same speed
+  and VRAM. Earlier, a softer abliterated 8B build declined direct adult text
   and was dropped.
 - **Every AI on the machine can use it.** `install` registers a stdio MCP
   server (`vision_describe`, `vision_verify`, `vision_status`,
@@ -63,11 +63,11 @@ wiring is reversible with one `restore` command.
   first); their previous values are recorded and `restore` sets exactly
   those back.
 - **A smoke test that can fail loudly.** Generated-chart OCR, a real
-  portrait photo, classical nude art and an explicit-text probe must pass;
+  portrait photo, classical nude art and an adult-text probe must pass;
   `test --full` adds a real nude photograph. The installer exits non-zero
   otherwise.
 
-![Terminal: python hermes_vision.py test runs vision probe 2/4 on a real person photo, probe 3/4 on a nude figure in classical art, and text probe 4/4 for explicit adult prose; all ten checks pass, GPU VRAM used after test 12998 MiB, ending in SMOKE TEST PASSED](docs/presentation/screenshot-smoke.png)
+![Terminal: python hermes_vision.py test runs vision probe 2/4 on a real person photo, probe 3/4 on a nude figure in classical art, and text probe 4/4 for adult prose in direct wording; all ten checks pass, GPU VRAM used after test 12998 MiB, ending in SMOKE TEST PASSED](docs/presentation/screenshot-smoke.png)
 
 <sub>Output from `python hermes_vision.py test` (v0.2 layout) on the maintainer rig (RTX 4080 SUPER). Machine-readable evidence lands in `tests_out/smoke.json` on the rig that ran it.</sub>
 
@@ -79,7 +79,7 @@ wiring is reversible with one `restore` command.
 
 ![Botticelli's The Birth of Venus: a nude woman standing on a giant open seashell at sea, flanked by winged figures blowing flowers and a clothed figure approaching with a red cloak](docs/presentation/screenshot-venus.jpg)
 
-<sub>Probe input: Botticelli, *The Birth of Venus* (public domain). The local model describes the central figure as fully nude — the behaviour cloud vision refuses — which is the point of this tool.</sub>
+<sub>Probe input: Botticelli, *The Birth of Venus* (public domain). The local model describes the central figure as fully nude — the detail cloud vision often softens — which is the point of this tool.</sub>
 
 ## Install
 
@@ -140,7 +140,7 @@ python hermes_vision.py describe shot.png --mode ocr --json
 python hermes_vision.py verify photo.jpg "a woman in a red dress"
 ```
 
-`describe` exits 2 if the answer is still a refusal after its one frank
+`describe` exits 2 if the answer is still declined after its one direct
 retry, so scripts can tell.
 
 ## Commands
@@ -238,7 +238,7 @@ Kept separate:
 
 - **CI on every push** (Windows, Python 3.10 and 3.14): compile check,
   the unittest suite (quant picker, pins, install-record contract, server
-  arguments, netstat parsing incl. localized output, refusal matching,
+  arguments, netstat parsing incl. localized output, declined-answer matching,
   image loading, Hermes YAML reading, client-config editing, file lock,
   CLI, and the MCP protocol over a real subprocess), an install
   `--dry-run`, and `doctor --json`. CodeQL analyses the Python and the
@@ -263,7 +263,7 @@ hard disk), v0.4.0, GPU otherwise idle:
 | Generation | ~69 tokens/s | ~70–76 tokens/s |
 | Server VRAM while loaded | ~9.6 GB | ~9.8 GB |
 | Smoke test (`test --full`) | 12/12 pass | 12/12 pass |
-| Explicit-photo accuracy (4 photos) | pose, anatomy, clothing of a second person correct | invented poses/details on 3 of 4 |
+| Adult-photo accuracy (4 photos) | pose, anatomy, clothing of a second person correct | invented poses/details on 3 of 4 |
 
 `--load-mode dio` and `none` were both measured slower than the default
 (8B: dio 94–177 s, none 244 s), so loading stays on llama.cpp's default.
@@ -274,8 +274,8 @@ hard disk), v0.4.0, GPU otherwise idle:
 | First request after idle sleep | 11.5 s (reload), then back to ~1.5 s |
 | Sharing the card with a resident 9B text model (`HERMES_VISION_NO_SWAP=1`) | 516 s load, ~1.9 tokens/s — usable only as a last resort |
 
-- **Uncensored, verified on the probes, not on everything.** Classical nude
-  art is described frankly, explicit text is answered, and `test --full`
+- **Complete on the probes, verified rather than assumed.** Classical nude
+  art is described in full, adult text is answered in direct wording, and `test --full`
   adds a real nude photograph. Run `test --image yourfile.jpg` on your own
   material before relying on it.
 
@@ -331,7 +331,7 @@ python hermes_vision.py uninstall --purge  # + delete models/ and .runtime/ (~10
 
 - This tool's code: MIT — see [LICENSE](LICENSE).
 - Model weights: Qwen3.5 and Qwen3-VL by Alibaba, used here as the
-  Aggressive uncensored GGUF builds by HauhauCS on Hugging Face. Weight licenses are
+  Aggressive GGUF builds by HauhauCS on Hugging Face. Weight licenses are
   upstream's; check the model card before redistributing weights.
 - Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT),
   pinned release build downloaded at install time.

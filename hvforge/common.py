@@ -73,12 +73,12 @@ class ModelSpec:
 QWEN_SAMPLING = ("--top-k", "20", "--top-p", "0.8", "--presence-penalty", "1.5")
 
 MODELS: dict[str, ModelSpec] = {
-    # Default since 0.4.0: more accurate on explicit photographs (pose, anatomy,
+    # Default since 0.4.0: more accurate on adult photographs (pose, anatomy,
     # who-is-where) than the 8B in a side-by-side on the same probes, same speed
     # class and VRAM. Thinking is switched off server-side: with it on, every
     # probe spent its whole token budget thinking and returned no answer.
     "qwen35-9b": ModelSpec(
-        "qwen35-9b", "Qwen3.5-9B Uncensored Aggressive",
+        "qwen35-9b", "Qwen3.5-9B Aggressive",
         "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive", "0a41c68809d375475f954be12ba7c40efa56c2a9",
         {"q8_0": Artifact("Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q8_0.gguf", 9527501184,
                           "99e7f2201c0046b05d2825e4d8be6a2efad2b87b071cd55d37bdd9fbe201a58b"),
@@ -91,7 +91,7 @@ MODELS: dict[str, ModelSpec] = {
         # hybrid attention: only every 4th layer keeps a KV cache
         kv_kib_per_token=24, server_extra=("--reasoning-budget", "0") + QWEN_SAMPLING),
     "qwen3vl-8b": ModelSpec(
-        "qwen3vl-8b", "Qwen3-VL-8B Uncensored Aggressive",
+        "qwen3vl-8b", "Qwen3-VL-8B Aggressive",
         "HauhauCS/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive", "131a3da6324520b0471196ed0012386d701543a6",
         {"q8_0": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q8_0.gguf", 8709519456,
                           "5ab780e687ee9fcfcfa4bcc83fd6f749dce55039eddb76d8b3817d63c9ebeee9"),

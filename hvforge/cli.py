@@ -183,7 +183,7 @@ def cmd_describe(args) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hermes_vision.py",
-                                 description="Hermes-Vision-Forge: local uncensored vision for Hermes and any AI tool")
+                                 description="Hermes-Vision-Forge: local vision for Hermes and any AI tool")
     ap.add_argument("--version", action="version", version=f"Hermes-Vision-Forge {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 

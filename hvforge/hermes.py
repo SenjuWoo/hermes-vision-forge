@@ -214,9 +214,9 @@ def _parallel(fn, items):
 
 def declared(rec: dict) -> set[str] | None:
     """Profiles the operator chose for local vision (`set --hermes-profiles`);
-    None = every profile. Local vision is the frank witness for adult and
-    explicit pixels; profiles that mostly read UI, code or layout screenshots
-    are better left on their provider's (stronger) vision."""
+    None = every profile. Local vision is the detailed reader for adult images;
+    profiles that mostly read UI, code or layout screenshots are better left
+    on their provider's (stronger) vision."""
     names = rec.get("hermes_profiles")
     return set(names) if names else None
 

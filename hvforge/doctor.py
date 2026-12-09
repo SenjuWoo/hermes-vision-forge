@@ -146,7 +146,7 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
         native = [h["profile"] for h in rep if h["image_input_mode"] == "native"]
         if native:
             add("hermes image mode", "warn", f"agent.image_input_mode=native in {', '.join(native)}: attached images "
-                "go straight to the main (cloud) model and bypass local vision",
+                "go straight to the main (cloud) model and skip local vision",
                 "hermes config set agent.image_input_mode auto")
         add("hermes cli", "ok" if hx else "warn", hx or "not on PATH", "needed for configure/restore")
     for app, state in registration_report().items():

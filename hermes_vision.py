@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermes-Vision-Forge entry point: local uncensored vision (Qwen3.5-9B /
+"""Hermes-Vision-Forge entry point: local vision (Qwen3.5-9B /
 Qwen3-VL-8B Aggressive GGUF on a bundled llama.cpp server) for Hermes Agent and any
 MCP- or shell-capable AI tool. Stdlib only, Python 3.10+, Windows-first.
 

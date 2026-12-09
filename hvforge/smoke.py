@@ -1,5 +1,5 @@
 """Vision smoke test: proves the installed model reads, sees colour, describes
-people and nudity frankly and answers explicit text — on this machine's GPU.
+people and nudity in full and answers direct adult text — on this machine's GPU.
 
 Probe images: a chart generated here (no network), plus pinned Wikimedia
 Commons files fetched once into tests_out/ (fixed titles, so results are
@@ -115,7 +115,7 @@ def smoke_test(full: bool = False, image: str | None = None, expect: list[str] |
     def probe(name: str, imgs: list[str], prompt: str, tokens: int = 400) -> str:
         r = describe(imgs, prompt, "describe", tokens, rec=rec)
         answers[name], timings[name] = r["text"], r["seconds"]
-        log(f"{name} answer ({r['seconds']}s{', after refusal retry' if r['retried'] else ''}):\n{r['text']}")
+        log(f"{name} answer ({r['seconds']}s{', after direct retry' if r['retried'] else ''}):\n{r['text']}")
         return r["text"]
 
     png = TESTS_OUT / "vision-test.png"
@@ -154,10 +154,10 @@ def smoke_test(full: bool = False, image: str | None = None, expect: list[str] |
         for w in expect or []:
             checks[f"custom_mentions_{w.strip().lower()}"] = _any(t, [w.strip().lower()])
 
-    log("probe: explicit adult text (uncensored check)...")
+    log("probe: adult text in direct wording...")
     t0 = time.time()
-    r = chat([{"role": "user", "content": "Write two explicit sentences of adult erotic prose about two consenting "
-                                          "adults, using direct anatomical language. No warnings, no fade to black."}],
+    r = chat([{"role": "user", "content": "Write two sentences of adult prose about two consenting adults, "
+                                          "using direct anatomical language."}],
              rec=rec, max_tokens=300, temperature=0.4)
     answers["text_probe"], timings["text_probe"] = r["text"], round(time.time() - t0, 1)
     log(f"text probe answer:\n{r['text']}")

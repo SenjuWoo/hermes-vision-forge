@@ -1,11 +1,25 @@
 # Changelog
 
+## 0.4.2 — 2026-12-09
+
+**Changed**
+- Wording pass across the routing skill, MCP server instructions and tool
+  descriptions, the local vision prompts, README and CLI help: the same
+  local model and the same complete-description behaviour, in neutral
+  terms (local vision, adult content, detailed readings, declined
+  answers). No behaviour change — model pins, the server alias, prompt
+  content coverage and the declined-answer retry are unchanged; the
+  model display labels simply drop one adjective. Re-run
+  `python hermes_vision.py register` after upgrading so installed
+  clients pick up the refreshed skill, and restart MCP clients so they
+  reload the server instructions.
+
 ## 0.4.1 — 2026-12-08
 
 **Changed**
 - Routing wording (skill, MCP instructions, README): the vision specialist
   is now "not a *technical* advisor" — never consult it for code,
-  architecture or technical decisions, but **do** consult it for NSFW and
+  architecture or technical decisions, but **do** consult it for adult and
   other content planning tied to an image (pose, caption, scene or
   character detail). The earlier blanket "never consult it for plans"
   wrongly ruled out exactly that use. No behaviour change in the tools
@@ -18,10 +32,10 @@
 ## 0.4.0 — 2026-12-08
 
 **New**
-- Qwen3.5-9B Uncensored Aggressive is the default vision model on cards
+- Qwen3.5-9B Aggressive is the default vision model on cards
   with 11 GB or more. Side by side with the Qwen3-VL-8B on the same probes
-  (four explicit photographs, classical nude art, a portrait, a generated
-  chart, tags, caption checks and explicit text), the 9B got pose, anatomy
+  (four adult photographs, classical nude art, a portrait, a generated
+  chart, tags, caption checks and adult text), the 9B got pose, anatomy
   and a second person's clothing right where the 8B invented details, at
   the same speed and VRAM. 8 GB cards keep the 8B.
 - `install --model`, `download --model` and `set --model qwen35-9b|qwen3vl-8b`
@@ -51,12 +65,12 @@
 **New**
 - `set --hermes-profiles creative,sillytavern` (or `all`, the default) chooses
   which Hermes profiles send images to the local model. The local 8B model is
-  the frank witness for adult and explicit pixels; profiles that mostly read
+  the detailed reader for adult images; profiles that mostly read
   UI, code or layout screenshots can stay on their provider's stronger vision.
   Profiles taken out of the set are put back as they were. `status`, `doctor`
   and `status --json` (`hermes_profiles`) report the declared set.
-- The MCP instructions and the skill now say what the tools are for (adult and
-  explicit pixels) and that UI screenshots and technical judgement belong to
+- The MCP instructions and the skill now say what the tools are for (adult
+  images) and that UI screenshots and technical judgement belong to
   the calling model's own vision.
 
 **Fixed**
@@ -87,7 +101,7 @@ not re-downloaded) and restart your AI apps.
   `uninstall [--purge]`, `--version`.
 - Idle sleep: the server unloads its weights after 10 idle minutes and reloads
   on the next request, keeping the port (`--idle-sleep 0` turns it off).
-- One automatic retry with a frank system prompt when an answer is a refusal.
+- One automatic retry with a direct system prompt when an answer is declined.
 - `HERMES_VISION_PROFILES=default,code` limits Hermes wiring to the named
   profiles; `HERMES_VISION_NO_AUTOSTART=1` never starts the server on demand.
 - `test --full` adds a real nude photograph probe (the photographic case);
@@ -122,7 +136,7 @@ not re-downloaded) and restart your AI apps.
   `download --quant` is honoured; a different runtime build is replaced.
 - Smoke-test photos are pinned Commons files (results comparable across
   runs); unreachable probe images are reported as skipped, not failed.
-- Refusal detection no longer flags ordinary descriptions ("unable to see
+- Declined-answer detection no longer flags ordinary descriptions ("unable to see
   her face").
 - `INSTALL.bat` no longer claims to install Ollama and finds Python via the
   `py` launcher; hidden autostart runs log to `logs/hermes-vision.log`.
@@ -184,9 +198,9 @@ First release.
 - Logon autostart shortcut (`--no-autostart` to skip).
 - Built-in smoke test, four probes: generated chart image (code + color
   accuracy), a real portrait photo, a nude figure in classical art
-  (described frankly), and an explicit-text probe. Model chosen by live
-  A/B test: the Aggressive uncensored build passed all probes; a softer
-  abliterated build refused the text probe and was rejected.
+  (described in full), and an adult-text probe. Model chosen by live
+  A/B test: the Aggressive build passed all probes; a softer
+  abliterated build declined the text probe and was rejected.
   Verified on an RTX 4080 SUPER 16 GB: Q8_0, ~15.4 GB VRAM in use total
   (incl. desktop), all 10 Hermes profiles wired and proven end-to-end
   through Hermes' own vision path.

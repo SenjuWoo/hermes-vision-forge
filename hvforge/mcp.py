@@ -1,4 +1,4 @@
-"""stdio MCP server: local uncensored vision for any MCP client (Claude Code,
+"""stdio MCP server: local vision for any MCP client (Claude Code,
 Codex, Grok, Kimi, Hermes, ...). Newline-delimited JSON-RPC 2.0, stdlib only.
 
 stdout carries protocol messages only; all logging goes to stderr and
@@ -24,11 +24,11 @@ TOOLS = [
     {
         "name": "vision_describe",
         "description": (
-            "Describe images with the user's LOCAL uncensored vision model (Qwen3.5-9B by default, on their own GPU; "
-            "nothing leaves the machine). Use it whenever an image needs a frank, complete description: "
-            "nudity, sexual, graphic or otherwise mature imagery your own vision refuses or sanitises, "
-            "adult character art, dataset captions/tags, or when the user wants a local second opinion. "
-            "mode: describe (default, full frank description), caption (one dense dataset/prompt "
+            "Describe images with the user's LOCAL vision model (Qwen3.5-9B by default, on their own GPU; "
+            "nothing leaves the machine). Use it when an image needs a complete, detailed description — "
+            "including nudity, sexual, graphic or other mature content — adult character art, "
+            "dataset captions/tags, or a local second opinion. "
+            "mode: describe (default, full detailed description), caption (one dense dataset/prompt "
             "paragraph), tags (booru-style tags), ocr (exact text). Pass several images to compare them. "
             "Optional prompt asks a specific question. First call may take ~30-90 s while the model loads."),
         "inputSchema": {
@@ -47,8 +47,8 @@ TOOLS = [
         "name": "vision_verify",
         "description": (
             "Check a caption or claim (yours or another AI's) against the image itself with the local "
-            "uncensored vision model. Returns CORRECT / WRONG / OMITTED sections, naming mature detail the "
-            "claim softened or left out and plain hallucinations. Use before relying on a cloud model's "
+            "vision model. Returns CORRECT / WRONG / OMITTED sections, naming mature detail the "
+            "claim left out and plain hallucinations. Use before relying on another model's "
             "description of a sensitive image."),
         "inputSchema": {
             "type": "object",
@@ -85,9 +85,9 @@ def _prefix(r: dict) -> str:
     if r.get("server_note") and "already up" not in r["server_note"]:
         notes.append(f"[hermes-vision: {r['server_note']}]")
     if r.get("retried"):
-        notes.append("[hermes-vision: first answer was a refusal; retried with the frank prompt]")
+        notes.append("[hermes-vision: first answer declined; retried with the direct prompt]")
     if r.get("refused"):
-        notes.append("[hermes-vision: WARNING - the local model still appears to refuse; raw text follows]")
+        notes.append("[hermes-vision: WARNING - the local model still appears to have declined; raw text follows]")
     return ("\n".join(notes) + "\n") if notes else ""
 
 
@@ -130,14 +130,14 @@ def handle(req: dict) -> dict | None:
                 "protocolVersion": asked if asked in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0],
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": MCP_NAME, "version": __version__},
-                "instructions": ("Local uncensored image understanding on the user's GPU: the frank witness for adult, "
-                                 "explicit, nude, sexual or graphic pixels. Call vision_describe when an image needs a "
-                                 "frank description your own vision would refuse or soften, and vision_verify to check "
-                                 "another model's caption of such an image. It is a ~9B model: for UI screenshots, "
-                                 "layout, small text and technical judgement your own (stronger) vision comes first. "
-                                 "A vision specialist, not a technical advisor: never consult it on code, architecture "
-                                 "or technical decisions; do consult it for NSFW/content planning tied to an image "
-                                 "(pose, caption, scene or character detail)."),
+                "instructions": ("Local image understanding on the user's GPU: a detailed second reading of an image, "
+                                 "including adult content — nudity, sexual or graphic detail. Call vision_describe when "
+                                 "an image needs a complete description, and vision_verify to check another model's "
+                                 "caption. It is a ~9B model: for UI screenshots, layout, small text and technical "
+                                 "judgement your own (stronger) vision comes first. A vision specialist, not a "
+                                 "technical advisor: never consult it on code, architecture or technical decisions; "
+                                 "do consult it for content planning tied to an image (pose, caption, scene or "
+                                 "character detail)."),
             }
         elif method == "ping":
             result = {}
