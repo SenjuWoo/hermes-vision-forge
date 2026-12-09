@@ -1,4 +1,4 @@
-"""Talking to the vision server: image loading, prompts, declined-answer detection,
+"""Talking to the vision server: image loading, prompts, declined-answer matching,
 describe / verify. Shared by the CLI, the MCP server and the smoke test."""
 from __future__ import annotations
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 — 2026-12-09
+
+**Changed**
+- Small wording tidy-up in the module documentation. No behaviour change:
+  same model, prompts, pins and commands as 0.4.2.
+
 ## 0.4.2 — 2026-12-09
 
 **Changed**
