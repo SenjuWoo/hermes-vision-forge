@@ -6,7 +6,9 @@ import json
 import sys
 
 from . import __version__
-from .common import DEFAULTS, MMPROJ, QUANTS, load_record, log, save_record
+from .common import DEFAULTS, MODELS, load_record, log, model_spec, save_record
+
+QUANT_CHOICES = ["q8_0", "q6_k", "q4_k_m"]
 
 
 def _settings_args(p: argparse.ArgumentParser) -> None:
@@ -21,6 +23,14 @@ def _settings_args(p: argparse.ArgumentParser) -> None:
                         "e.g. creative,sillytavern keeps UI/code profiles on their provider's vision")
     p.add_argument("--load-mode", choices=["auto", "mmap", "none", "dio"],
                    help="llama.cpp model loading mode (default: recorded / auto)")
+
+
+def _model_quant(rec: dict, args, vram_mib: int) -> tuple[str, str]:
+    """Model and quant: an explicit flag wins, else the installed one, else auto by VRAM."""
+    from .gpu import pick_model, pick_quant
+    model = pick_model(vram_mib, args.model) if (getattr(args, "model", None) or not rec["exists"]) else rec["model"]
+    quant = pick_quant(vram_mib, args.quant) if (getattr(args, "quant", None) or not rec.get("quant")) else rec["quant"]
+    return model, quant
 
 
 def _apply_settings(rec: dict, args) -> list[str]:
@@ -43,17 +53,18 @@ def _apply_settings(rec: dict, args) -> list[str]:
 
 def cmd_install(args) -> int:
     from .download import download_model, ensure_runtime
-    from .gpu import gpu_vram_mib, pick_quant
+    from .gpu import gpu_vram_mib
     from .hermes import configure, profiles, targets
     from .register import register
-    from .server import server_flags, start_server, stop_server
+    from .server import server_flags, server_info, start_server, stop_server
     from .smoke import smoke_test
     rec = load_record()
     total, name = gpu_vram_mib()
-    quant = pick_quant(total, args.quant) if (args.quant or not rec.get("quant")) else rec["quant"]
-    art = QUANTS[quant]
+    model, quant = _model_quant(rec, args, total)
+    spec = model_spec(model)
+    art = spec.quants[quant]
     log(f"Hermes-Vision-Forge {__version__}")
-    log(f"GPU: {name}, {total} MiB VRAM -> quant {quant} ({art.name}, {art.gb} GB + projector {MMPROJ.gb} GB)")
+    log(f"GPU: {name}, {total} MiB VRAM -> model {spec.label}, quant {quant} ({art.name}, {art.gb} GB + projector {spec.mmproj.gb} GB)")
     if getattr(args, "ctx_size", None) is None and not rec["exists"]:
         from .gpu import ctx_for
         rec["ctx_size"] = ctx_for(quant)
@@ -63,15 +74,20 @@ def cmd_install(args) -> int:
             f"{len(targets(rec))} Hermes profile(s), register MCP clients, and run the smoke test")
         return 0
     cache = rec.get("verified") or {}
-    download_model(quant, cache)
+    download_model(spec, quant, cache)
     ensure_runtime()
-    swap = rec.get("quant") not in (None, quant) or any(k != "hermes_profiles" for k in changed)
-    rec.update({"quant": quant, "main_gguf": art.name, "mmproj": MMPROJ.name, "verified": cache})
+    # Restart when the file changes, a setting changes, or a running server is
+    # still on other weights (e.g. after `download --model` updated the record).
+    running = (server_info(rec).get("model_path") or "") if rec["exists"] else ""
+    swap = (rec.get("main_gguf") not in (None, art.name)
+            or any(k != "hermes_profiles" for k in changed)
+            or bool(running and not running.replace("\\", "/").endswith("/" + art.name)))
+    rec.update({"model": model, "quant": quant, "main_gguf": art.name, "mmproj": spec.mmproj.name, "verified": cache})
     rec["server_flags"] = server_flags(rec)
     save_record(rec)
     rec = load_record()
     if swap:
-        stop_server(rec)  # pick up a new quant/settings
+        stop_server(rec)  # pick up a new model/quant/settings
     log(start_server(rec))
     if profiles():
         configure(rec)
@@ -90,15 +106,16 @@ def cmd_install(args) -> int:
 
 def cmd_download(args) -> int:
     from .download import download_model, ensure_runtime
-    from .gpu import gpu_vram_mib, pick_quant
+    from .gpu import gpu_vram_mib
     from .server import server_flags
     rec = load_record()
-    quant = pick_quant(gpu_vram_mib()[0], args.quant) if (args.quant or not rec.get("quant")) else rec["quant"]
+    model, quant = _model_quant(rec, args, gpu_vram_mib()[0])
+    spec = model_spec(model)
     cache = rec.get("verified") or {}
-    download_model(quant, cache)
+    download_model(spec, quant, cache)
     ensure_runtime()
-    if not rec.get("quant") or args.quant:
-        rec.update({"quant": quant, "main_gguf": QUANTS[quant].name, "mmproj": MMPROJ.name})
+    if not rec.get("quant") or args.quant or args.model:
+        rec.update({"model": model, "quant": quant, "main_gguf": spec.quants[quant].name, "mmproj": spec.mmproj.name})
     rec["verified"] = cache
     rec["server_flags"] = server_flags(rec)
     save_record(rec)
@@ -113,6 +130,22 @@ def cmd_set(args) -> int:
         raise SystemExit("not installed yet — run: python hermes_vision.py install")
     old_port = rec["port"]
     changed = _apply_settings(rec, args)
+    if args.model and model_spec(args.model.lower()).key != rec["model"]:
+        # Switching models: fetch + verify the new pin first (the old files stay
+        # on disk, so switching back is instant), then restart on the new weights.
+        from .download import download_model
+        spec = model_spec(args.model.lower())
+        from .gpu import gpu_vram_mib, need_mib
+        total = gpu_vram_mib()[0]
+        need = need_mib(rec["quant"], int(rec["ctx_size"]), spec)
+        if total and need > total - 1024:
+            log(f"warning: {spec.label} {rec['quant']} needs ~{need} MiB of a {total} MiB card — less than "
+                "1 GB left for the desktop; llama.cpp will offload layers if it does not fit (slower)")
+        cache = rec.get("verified") or {}
+        download_model(spec, rec["quant"], cache)
+        rec.update({"model": spec.key, "main_gguf": spec.quants[rec["quant"]].name,
+                    "mmproj": spec.mmproj.name, "verified": cache})
+        changed.append("model")
     if not changed:
         log("nothing to change")
         return 0
@@ -155,14 +188,17 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("install", help="download + verify, start server, wire Hermes, register AI clients, smoke-test")
-    p.add_argument("--quant", choices=list(QUANTS), help="force a quant (default: auto by VRAM, or the installed one)")
+    p.add_argument("--model", choices=list(MODELS), help="vision model (default: auto by VRAM, or the installed one)")
+    p.add_argument("--quant", choices=QUANT_CHOICES, help="force a quant (default: auto by VRAM, or the installed one)")
     p.add_argument("--no-autostart", action="store_true", help="skip the logon autostart shortcut")
     p.add_argument("--no-register", action="store_true", help="skip MCP/skill registration for Claude/Codex/Grok/Kimi")
     p.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     _settings_args(p)
     p = sub.add_parser("download", help="only download/verify the model files and llama.cpp runtime")
-    p.add_argument("--quant", choices=list(QUANTS))
-    p = sub.add_parser("set", help="change server settings (port, ctx, image tokens, idle sleep) and apply them")
+    p.add_argument("--model", choices=list(MODELS))
+    p.add_argument("--quant", choices=QUANT_CHOICES)
+    p = sub.add_parser("set", help="change model or server settings (port, ctx, image tokens, idle sleep) and apply them")
+    p.add_argument("--model", choices=list(MODELS), help="switch the vision model (downloads it if missing)")
     _settings_args(p)
     sub.add_parser("configure", help="wire every Hermes profile's auxiliary.vision to the local server")
     sub.add_parser("start", help="start the vision server (hidden); adopts one that is already loading")

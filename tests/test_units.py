@@ -27,18 +27,30 @@ class QuantPick(unittest.TestCase):
             gpu.pick_quant(16376, "q2")
 
     def test_need_fits_cards(self):
-        # each auto pick must leave >=1 GB on its smallest card
-        for card, q in ((15 * 1024, "q8_0"), (11 * 1024, "q6_k"), (8 * 1024, "q4_k_m")):
-            self.assertLess(gpu.need_mib(q, gpu.ctx_for(q)), card - 1024, q)
+        # each auto pick (model + quant) must leave >=1 GB on its smallest card
+        for card in (15 * 1024, 11 * 1024, 8 * 1024):
+            m, q = gpu.pick_model(card), gpu.pick_quant(card)
+            self.assertLess(gpu.need_mib(q, gpu.ctx_for(q), m), card - 1024, (m, q))
+
+    def test_model_pick(self):
+        self.assertEqual(gpu.pick_model(16376), "qwen35-9b")
+        self.assertEqual(gpu.pick_model(12288), "qwen35-9b")
+        self.assertEqual(gpu.pick_model(8192), "qwen3vl-8b")
+        self.assertEqual(gpu.pick_model(16376, "QWEN3VL-8B"), "qwen3vl-8b")
+        with self.assertRaises(ValueError):
+            gpu.pick_model(16376, "llava")
 
 
 class Pins(unittest.TestCase):
     def test_artifacts_pinned(self):
-        for art in list(common.QUANTS.values()) + [common.MMPROJ, common.LLAMA_ZIP]:
-            self.assertRegex(art.sha256, r"^[0-9a-f]{64}$")
-            self.assertGreater(art.size, 1_000_000)
-        self.assertRegex(common.HF_REVISION, r"^[0-9a-f]{40}$")
-        self.assertIn(common.HF_REVISION, common.HF_BASE)
+        for spec in common.MODELS.values():
+            self.assertEqual(set(spec.quants), {"q8_0", "q6_k", "q4_k_m"}, spec.key)
+            for art in list(spec.quants.values()) + [spec.mmproj]:
+                self.assertRegex(art.sha256, r"^[0-9a-f]{64}$")
+                self.assertGreater(art.size, 1_000_000)
+            self.assertRegex(spec.revision, r"^[0-9a-f]{40}$")
+            self.assertIn(spec.revision, spec.base)
+        self.assertRegex(common.LLAMA_ZIP.sha256, r"^[0-9a-f]{64}$")
         self.assertIn(common.LLAMA_TAG, common.LLAMA_ZIP_URL)
         self.assertEqual(common.LLAMA_BUILD, int(common.LLAMA_TAG.lstrip("b")))
 
@@ -51,11 +63,15 @@ class Record(unittest.TestCase):
             common.RECORD_PATH = Path(td) / "install.json"
             try:
                 rec = common.load_record()
-                rec.update({"quant": "q8_0", "main_gguf": common.QUANTS["q8_0"].name})
+                spec = common.MODELS[common.DEFAULT_MODEL]
+                rec.update({"model": spec.key, "quant": "q8_0", "main_gguf": spec.quants["q8_0"].name})
                 common.save_record(rec)
                 raw = json.loads(common.RECORD_PATH.read_text(encoding="utf-8"))
                 for k in ("main_gguf", "mmproj", "ctx_size", "port", "model_alias", "base_url", "llama_tag"):
                     self.assertIn(k, raw)
+                    self.assertIsNotNone(raw[k], k)
+                self.assertEqual(raw["mmproj"], spec.mmproj.name)
+                self.assertEqual(raw["hf_repo"], spec.repo)
                 self.assertNotIn("exists", raw)
                 self.assertEqual(raw["model_alias"], "hermes-vision-uncensored")
                 self.assertTrue(common.load_record()["exists"])
@@ -71,6 +87,9 @@ class Record(unittest.TestCase):
                 rec = common.load_record()
                 self.assertEqual(rec["sleep_idle_seconds"], common.DEFAULTS["sleep_idle_seconds"])
                 self.assertEqual(rec["base_url"], "http://127.0.0.1:8080/v1")
+                # a pre-0.4.0 record holds the 8B; it must not be read as the new default
+                self.assertEqual(rec["model"], "qwen3vl-8b")
+                self.assertTrue(server.model_paths(rec)[1].name.endswith("mmproj-f16.gguf"))
             finally:
                 common.RECORD_PATH = orig
 
@@ -98,6 +117,15 @@ class ServerArgs(unittest.TestCase):
         self.assertNotIn("--sleep-idle-seconds", a)
         self.assertEqual(a[a.index("--port") + 1], "9001")
         self.assertEqual(a[a.index("--load-mode") + 1], "none")
+
+    def test_per_model_flags(self):
+        nine = server.build_server_args("x", dict(self.rec, model="qwen35-9b"), Path("m"), Path("p"))
+        eight = server.build_server_args("x", dict(self.rec, model="qwen3vl-8b"), Path("m"), Path("p"))
+        self.assertEqual(nine[nine.index("--reasoning-budget") + 1], "0")  # thinking off
+        self.assertNotIn("--reasoning-budget", eight)
+        for a in (nine, eight):
+            self.assertEqual(a[a.index("--presence-penalty") + 1], "1.5")  # no tag loops
+        self.assertIn("--reasoning-budget", server.server_flags(dict(self.rec, model="qwen35-9b")))
 
     def test_server_flags_for_siblings(self):
         flags = server.server_flags(self.rec)

@@ -24,7 +24,7 @@ TOOLS = [
     {
         "name": "vision_describe",
         "description": (
-            "Describe images with the user's LOCAL uncensored vision model (Qwen3-VL-8B on their own GPU; "
+            "Describe images with the user's LOCAL uncensored vision model (Qwen3.5-9B by default, on their own GPU; "
             "nothing leaves the machine). Use it whenever an image needs a frank, complete description: "
             "nudity, sexual, graphic or otherwise mature imagery your own vision refuses or sanitises, "
             "adult character art, dataset captions/tags, or when the user wants a local second opinion. "
@@ -133,8 +133,9 @@ def handle(req: dict) -> dict | None:
                 "instructions": ("Local uncensored image understanding on the user's GPU: the frank witness for adult, "
                                  "explicit, nude, sexual or graphic pixels. Call vision_describe when an image needs a "
                                  "frank description your own vision would refuse or soften, and vision_verify to check "
-                                 "another model's caption of such an image. It is an 8B model: for UI screenshots, "
-                                 "layout, small text and technical judgement your own (stronger) vision comes first."),
+                                 "another model's caption of such an image. It is a ~9B model: for UI screenshots, "
+                                 "layout, small text and technical judgement your own (stronger) vision comes first. "
+                                 "A vision specialist, not an advisor: never consult it on code, plans or decisions."),
             }
         elif method == "ping":
             result = {}

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0 — 2026-12-08
+
+**New**
+- Qwen3.5-9B Uncensored Aggressive is the default vision model on cards
+  with 11 GB or more. Side by side with the Qwen3-VL-8B on the same probes
+  (four explicit photographs, classical nude art, a portrait, a generated
+  chart, tags, caption checks and explicit text), the 9B got pose, anatomy
+  and a second person's clothing right where the 8B invented details, at
+  the same speed and VRAM. 8 GB cards keep the 8B.
+- `install --model`, `download --model` and `set --model qwen35-9b|qwen3vl-8b`
+  choose or switch the model. Switching downloads and verifies the new pin
+  first; the old files stay, so switching back is instant. Existing installs
+  keep their 8B until you switch.
+- Per-model server flags come from the pin and land in `server_flags` for
+  sibling tools: thinking is off for Qwen3.5 (with it on, every probe spent
+  its token budget thinking and answered nothing), and both models use
+  Qwen's recommended sampling, which stops long tag lists from looping.
+- `status` / `status --json` name the model (`model.key`, `model.name`,
+  `gpu.auto_model`); `install.json` records `model`.
+- The README, skill and MCP instructions say plainly that this is a vision
+  specialist, not an advisor: code, plans and technical decisions belong to
+  the frontier model.
+
+**Measured, not adopted**
+- `--load-mode dio` loaded slower than the default (8B: 94–177 s vs 7–66 s),
+  so loading stays on llama.cpp's default.
+
+**Upgrade**
+- `python hermes_vision.py set --model qwen35-9b` (about 10.5 GB download),
+  then restart your AI apps so they pick up the refreshed skill.
+
 ## 0.3.1 — 2026-12-08
 
 **New**

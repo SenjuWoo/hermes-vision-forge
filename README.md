@@ -1,6 +1,6 @@
 <div align="center">
 
-![Hermes Vision Forge: a sky-blue rounded tile with a white eye mark beside the title and the line 'Uncensored local vision for Hermes Agent — your GPU describes the image, the cloud never sees it', with chips Qwen3-VL-8B, llama.cpp, local vision and smoke-tested](docs/presentation/hero.png)
+![Hermes Vision Forge: a sky-blue rounded tile with a white eye mark beside the title and the line 'Uncensored local vision for Hermes Agent — your GPU describes the image, the cloud never sees it', with chips Qwen3.5-9B, llama.cpp, local vision and smoke-tested](docs/presentation/hero.png)
 
 [![CI](https://github.com/SenjuWoo/hermes-vision-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/SenjuWoo/hermes-vision-forge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SenjuWoo/hermes-vision-forge?label=release&color=38bdf8&labelColor=0d1117)](https://github.com/SenjuWoo/hermes-vision-forge/releases/latest)
@@ -18,29 +18,33 @@ Cloud vision models refuse or sanitize explicit images, and Hermes' image
 descriptions run through the same cloud model as the chat. Hermes Vision
 Forge downloads the strongest open vision-language model that comfortably
 fits a ~12 GB VRAM budget, serves it locally with a bundled llama.cpp
-server, points every Hermes profile's auxiliary vision at it, and hands the
+server, points your Hermes profiles' auxiliary vision at it (all, or a declared set), and hands the
 same model to every other AI tool on the machine as an MCP server — so
 describing an image is a local GPU job that answers frankly.
 
-**What it is not:** a chat model, a hosted service, or a general inference
-server. In Hermes it only replaces the auxiliary vision path (image
+**What it is not:** an advisor, a chat model, a hosted service, or a general
+inference server. It is a vision specialist: it reports what is in the pixels.
+Code review, planning and technical judgement belong to your frontier model. In Hermes it only replaces the auxiliary vision path (image
 describes); your main model, tools and settings are untouched, and the
 wiring is reversible with one `restore` command.
 
 ## What you get
 
-- **Uncensored vision weights, A/B proven.** Qwen3-VL-8B *Aggressive*
-  uncensored GGUF. Two candidate builds were run live against the same
-  probes: the softer abliterated build described images well but refused
-  explicit text; the Aggressive build passed everything, so it is the
-  default.
+- **Uncensored vision weights, A/B proven.** Qwen3.5-9B *Aggressive*
+  uncensored GGUF by default, Qwen3-VL-8B *Aggressive* as the alternative
+  (`set --model`). Both were run side by side on the same explicit and
+  everyday probes: the 9B got pose, anatomy and who-is-where right on
+  explicit photographs where the 8B invented details, at the same speed
+  and VRAM. Earlier, a softer abliterated 8B build refused explicit text
+  and was dropped.
 - **Every AI on the machine can use it.** `install` registers a stdio MCP
   server (`vision_describe`, `vision_verify`, `vision_status`,
   `vision_server`) and a routing skill with Claude Code, Codex, Grok and
   Kimi. Anything else can call the `describe` / `verify` CLI.
-- **The best quant your card fits.** VRAM is detected and the quant is
-  picked for you: Q8_0 on 15 GB+ cards, Q6_K from 11 GB, Q4_K_M below
-  that (with a 4k context) — weights, projector and KV cache included.
+- **The best model and quant your card fits.** VRAM is detected and both
+  are picked for you: the 9B on 11 GB+ cards (Q8_0 from 15 GB, Q6_K from
+  11 GB), the 8B at Q4_K_M with a 4k context below that — weights,
+  projector and KV cache included.
 - **Pinned, verified downloads.** The model is fetched from an exact
   Hugging Face revision and llama.cpp from an exact release asset; every
   file is checked by size and SHA-256 before it counts as installed, and
@@ -83,7 +87,7 @@ wiring is reversible with one `restore` command.
 
 Prefer git? `git clone https://github.com/SenjuWoo/hermes-vision-forge` and
 run the same installer from the clone. First install downloads the model
-(roughly 6–10 GB depending on quant) and llama.cpp (39 MB); later runs
+(roughly 6–10.5 GB depending on model and quant) and llama.cpp (39 MB); later runs
 verify what is already there and skip it. Re-running `install` is the
 upgrade path.
 
@@ -97,7 +101,7 @@ without downloading or changing anything.
 | OS | Windows 10/11 x64 |
 | Python | 3.10 or newer (found via the `py` launcher or `PATH`; stdlib only, no `pip install`) |
 | GPU | 8 GB+ VRAM, Vulkan-capable (16 GB recommended; tested on NVIDIA) |
-| Disk | ~10 GB free for the Q8_0 weights, projector and runtime |
+| Disk | ~11 GB free for the Q8_0 weights, projector and runtime (~21 GB to keep both models) |
 | Network | First install only (model + runtime downloads) |
 | Hermes Agent | Optional — the MCP server and CLI work without it |
 
@@ -140,8 +144,9 @@ retry, so scripts can tell.
 
 | Command | What it does |
 |---|---|
-| `install [--quant q8_0\|q6_k\|q4_k_m] [--no-autostart] [--no-register] [--dry-run]` | Detect, download + verify, serve, wire Hermes, register AI clients, autostart, smoke-test |
-| `download [--quant …]` | Only fetch/verify the model and runtime |
+| `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--no-autostart] [--no-register] [--dry-run]` | Detect, download + verify, serve, wire Hermes, register AI clients, autostart, smoke-test |
+| `download [--model …] [--quant …]` | Only fetch/verify the model and runtime |
+| `set --model qwen35-9b\|qwen3vl-8b` | Switch the vision model (downloads + verifies it if missing; the other model's files stay, so switching back is instant) |
 | `start` / `stop` / `restart` | Hidden server start (adopts one already loading) / stop and free VRAM |
 | `set --port --ctx --image-min-tokens --image-max-tokens --idle-sleep --load-mode` | Change a setting; applied to the server and to Hermes |
 | `set --hermes-profiles creative,sillytavern` | Wire only these Hermes profiles (`all` = every profile, the default); the rest keep their provider's vision |
@@ -175,7 +180,7 @@ any script ──describe / verify CLI──────────────
                                                  ▼
                        http://127.0.0.1:8080/v1  (OpenAI-compatible)
                        llama-server (bundled llama.cpp, Vulkan)
-                       -m Qwen3VL-8B-…-Q8_0.gguf  --mmproj …-mmproj-f16.gguf
+                       -m Qwen3.5-9B-…-Q8_0.gguf  --mmproj mmproj-…-BF16.gguf
                                                  │
                                               your GPU
 ```
@@ -187,11 +192,18 @@ cannot see images (verified against Ollama 0.40.21) — and LM Studio needs
 its desktop app running, which is why a bundled llama.cpp is the backend
 here. The server binds `127.0.0.1` only; see [SECURITY.md](SECURITY.md).
 
-| Card VRAM | Quant | Weights | Projector | Context |
-|---|---|---|---|---|
-| 15 GB or more | Q8_0 | 8.71 GB | mmproj-f16, 1.16 GB | 8k |
-| 11 GB or more | Q6_K | 6.73 GB | (same) | 8k |
-| Below 11 GB | Q4_K_M | 5.03 GB | (same) | 4k |
+| Card VRAM | Model | Quant | Weights | Projector | Context |
+|---|---|---|---|---|---|
+| 15 GB or more | Qwen3.5-9B | Q8_0 | 9.53 GB | mmproj-BF16, 0.92 GB | 8k |
+| 11 GB or more | Qwen3.5-9B | Q6_K | 7.36 GB | (same) | 8k |
+| Below 11 GB | Qwen3-VL-8B | Q4_K_M | 5.03 GB | mmproj-f16, 1.16 GB | 4k |
+
+Per-model server flags come from the pin: Qwen3.5 runs with thinking off
+(`--reasoning-budget 0`; with thinking on, every probe spent its whole
+token budget thinking and returned no answer), and both models use Qwen's
+recommended sampling (`--top-k 20 --top-p 0.8 --presence-penalty 1.5`),
+which stopped long tag lists looping into "no_X, no_Y, …" until the token
+cap. Clients still choose the temperature.
 
 GPU layers are not forced: llama.cpp's `--fit` places what fits in free
 VRAM. If another llama-server on port 8081 (Backroom-Forge's text model)
@@ -237,15 +249,24 @@ Kept separate:
 
 ## Honest status
 
-Measured on the maintainer rig (RTX 4080 SUPER 16 GB, Q8_0, model on a
-hard disk), v0.3.0:
+Measured on the maintainer rig (RTX 4080 SUPER 16 GB, Q8_0, models on a
+hard disk), v0.4.0, GPU otherwise idle:
 
-| | |
+| | Qwen3.5-9B (default) | Qwen3-VL-8B |
+|---|---|---|
+| Model load, cold from disk | 209–258 s | 66–153 s |
+| Model load, file cached in RAM | 6–8 s | 7 s |
+| Per image | ~0.4 s prompt processing (~3,000 tokens/s, 1,100–1,330 tokens) | ~0.5 s (~2,500 tokens/s) |
+| Generation | ~69 tokens/s | ~70–76 tokens/s |
+| Server VRAM while loaded | ~9.6 GB | ~9.8 GB |
+| Smoke test (`test --full`) | 12/12 pass | 12/12 pass |
+| Explicit-photo accuracy (4 photos) | pose, anatomy, clothing of a second person correct | invented poses/details on 3 of 4 |
+
+`--load-mode dio` and `none` were both measured slower than the default
+(8B: dio 94–177 s, none 244 s), so loading stays on llama.cpp's default.
+
+| Earlier measurements (v0.3.0, 8B) | |
 |---|---|
-| Model load | 88 s cold from disk, 31 s with the file cached in RAM |
-| Per image | ~0.5 s prompt processing (1056–1276 image+text tokens) |
-| Generation | 52–70 tokens/s on the chart and *Venus* probes, 27–32 on the portrait |
-| VRAM in use while loaded | ~12.5 GB total, Windows desktop included |
 | After 10 idle minutes | weights unloaded: ~2.2 GB total in use (desktop only) |
 | First request after idle sleep | 11.5 s (reload), then back to ~1.5 s |
 | Sharing the card with a resident 9B text model (`HERMES_VISION_NO_SWAP=1`) | 516 s load, ~1.9 tokens/s — usable only as a last resort |
@@ -259,6 +280,12 @@ hard disk), v0.3.0:
   Vulkan should work but are untested; other OSes are untested.
 - **Q8_0 headroom is thin on a 16 GB card** with a busy desktop. If you
   run GPU-heavy apps alongside, install with `--quant q6_k`.
+- **Caption checks (`verify`) are wordier on the 9B,** and it sometimes
+  lists loosely related details under CORRECT; the WRONG and OMITTED lists
+  were right in every run. The 8B keeps the format tighter but misreads
+  more of the image.
+- **A cold load of the 9B from a hard disk takes ~3.5–4 minutes.** Idle
+  sleep keeps the process and the file cache, so later wakes are seconds.
 - **Profiles wired by v0.2 or earlier have no recorded prior values,**
   so `restore` returns them to Hermes' defaults (`provider: auto`).
   Profiles first wired by 0.3.0+ get their exact previous values back.
@@ -300,8 +327,8 @@ python hermes_vision.py uninstall --purge  # + delete models/ and .runtime/ (~10
 ## Credits and licenses
 
 - This tool's code: MIT — see [LICENSE](LICENSE).
-- Model weights: Qwen3-VL by Alibaba, used here as the Aggressive
-  uncensored GGUF build by HauhauCS on Hugging Face. Weight licenses are
+- Model weights: Qwen3.5 and Qwen3-VL by Alibaba, used here as the
+  Aggressive uncensored GGUF builds by HauhauCS on Hugging Face. Weight licenses are
   upstream's; check the model card before redistributing weights.
 - Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT),
   pinned release build downloaded at install time.

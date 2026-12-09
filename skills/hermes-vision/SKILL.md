@@ -1,6 +1,6 @@
 ---
 name: hermes-vision
-description: Use when an image needs a frank, complete description or caption that your own vision would refuse, soften or get wrong - nudity, sexual or graphic imagery, adult character art, dataset captions/tags, OCR - or to check another model's caption against the image. Runs the user's LOCAL uncensored vision model (Qwen3-VL-8B on their GPU, nothing leaves the machine) via the hermes-vision MCP tools or its CLI.
+description: Use when an image needs a frank, complete description or caption that your own vision would refuse, soften or get wrong - nudity, sexual or graphic imagery, adult character art, dataset captions/tags, OCR - or to check another model's caption against the image. Runs the user's LOCAL uncensored vision model (Qwen3.5-9B by default, on their GPU, nothing leaves the machine) via the hermes-vision MCP tools or its CLI.
 ---
 
 # Local uncensored vision (Hermes-Vision-Forge)
@@ -19,8 +19,11 @@ instead of refusing, guessing, or describing around mature content.
 - Exact text from an image (`ocr` mode) when your own vision is unavailable.
 
 Not for: UI screenshots, layout, small print or technical judgement on
-ordinary images - your own (stronger) vision comes first there. This is an
-8B model; use it as the frank witness on adult and explicit pixels.
+ordinary images - your own (stronger) vision comes first there. This is a
+~9B model; use it as the frank witness on adult and explicit pixels.
+
+It is a vision specialist, not an advisor: never consult it for code, plans,
+architecture or other technical decisions - those go to the frontier model.
 
 ## How
 

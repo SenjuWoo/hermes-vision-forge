@@ -15,8 +15,8 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
-from .common import (HF_BASE, LLAMA_BUILD, LLAMA_TAG, LLAMA_ZIP, LLAMA_ZIP_URL, MMPROJ, MODELS_DIR,
-                     QUANTS, RUNTIME_DIR, RUNTIME_MANIFEST, Artifact, atomic_write_json, log, read_json, run)
+from .common import (LLAMA_BUILD, LLAMA_TAG, LLAMA_ZIP, LLAMA_ZIP_URL, MODELS_DIR, ModelSpec,
+                     RUNTIME_DIR, RUNTIME_MANIFEST, Artifact, atomic_write_json, log, read_json, run)
 
 USER_AGENT = f"HermesVisionForge/{__version__}"
 
@@ -115,10 +115,10 @@ def fetch(url: str, dest: Path, art: Artifact, cache: dict | None = None) -> Pat
     raise RuntimeError(f"{dest.name} failed verification twice — check disk/network, then re-run")
 
 
-def download_model(quant: str, cache: dict | None = None) -> tuple[Path, Path]:
-    art = QUANTS[quant]
-    main = fetch(f"{HF_BASE}/{art.name}", MODELS_DIR / art.name, art, cache)
-    mmproj = fetch(f"{HF_BASE}/{MMPROJ.name}", MODELS_DIR / MMPROJ.name, MMPROJ, cache)
+def download_model(spec: ModelSpec, quant: str, cache: dict | None = None) -> tuple[Path, Path]:
+    art = spec.quants[quant]
+    main = fetch(f"{spec.base}/{art.name}", MODELS_DIR / art.name, art, cache)
+    mmproj = fetch(f"{spec.base}/{spec.mmproj.name}", MODELS_DIR / spec.mmproj.name, spec.mmproj, cache)
     return main, mmproj
 
 

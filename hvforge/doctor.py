@@ -6,9 +6,9 @@ import json
 import sys
 
 from . import __version__
-from .common import LLAMA_BUILD, MMPROJ, MODELS_DIR, QUANTS, ROOT, base_url, load_record
+from .common import LLAMA_BUILD, MODELS_DIR, ROOT, base_url, load_record, model_spec
 from .download import find_llama_server, runtime_build, verify
-from .gpu import gpu_used_free_mib, gpu_vram_mib, need_mib, pick_quant
+from .gpu import gpu_used_free_mib, gpu_vram_mib, need_mib, pick_model, pick_quant
 from .hermes import hermes_exe, wiring_report
 from .register import registration_report
 from .server import server_flags, server_info
@@ -19,17 +19,18 @@ def status_dict(fast: bool = False) -> dict:
     total, name = gpu_vram_mib()
     used, free = gpu_used_free_mib()
     quant = rec.get("quant") or pick_quant(total)
-    main = MODELS_DIR / (rec.get("main_gguf") or QUANTS[quant].name)
+    spec = model_spec(rec.get("model") or pick_model(total))
+    main = MODELS_DIR / (rec.get("main_gguf") or spec.quants[quant].name)
     exe = find_llama_server()
     out = {
         "forge_version": __version__,
         "root": str(ROOT),
         "installed": rec["exists"],
         "gpu": {"name": name, "total_mib": total, "used_mib": used, "free_mib": free,
-                "auto_quant": pick_quant(total)},
-        "model": {"quant": quant, "file": main.name, "present": main.exists(),
-                  "mmproj_present": (MODELS_DIR / MMPROJ.name).exists(),
-                  "est_vram_mib": need_mib(quant, int(rec["ctx_size"]))},
+                "auto_quant": pick_quant(total), "auto_model": pick_model(total)},
+        "model": {"key": spec.key, "name": spec.label, "quant": quant, "file": main.name, "present": main.exists(),
+                  "mmproj_present": (MODELS_DIR / (rec.get("mmproj") or spec.mmproj.name)).exists(),
+                  "est_vram_mib": need_mib(quant, int(rec["ctx_size"]), spec)},
         "runtime": {"exe": str(exe) if exe else None},
         "server": server_info(rec),
         "settings": {k: rec.get(k) for k in ("port", "ctx_size", "image_min_tokens", "image_max_tokens",
@@ -50,7 +51,7 @@ def print_status() -> int:
     print(f"Hermes-Vision-Forge {s['forge_version']}  ({s['root']})")
     print(f"GPU     {g['name']}: {g['total_mib']} MiB total, {g['used_mib']} used, {g['free_mib']} free "
           f"(auto quant {g['auto_quant']})")
-    print(f"Model   {m['file']} [{m['quant']}] {'present' if m['present'] else 'MISSING'}; projector "
+    print(f"Model   {m['name']}: {m['file']} [{m['quant']}] {'present' if m['present'] else 'MISSING'}; projector "
           f"{'present' if m['mmproj_present'] else 'MISSING'}; ~{m['est_vram_mib']} MiB VRAM when loaded")
     print(f"Runtime {s['runtime']['exe'] or 'NOT DOWNLOADED'} (build {s['runtime'].get('build')})")
     extra = f", sleeping={srv.get('sleeping')}" if srv.get("state") == "ok" else ""
@@ -93,8 +94,9 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
             if path.name in cache:
                 return verify(path, art, cache)
             return path.exists() and path.stat().st_size == art.size
-        ok_main = check_file(main, QUANTS[quant])
-        ok_proj = check_file(MODELS_DIR / MMPROJ.name, MMPROJ)
+        spec = model_spec(rec)
+        ok_main = check_file(main, spec.quants[quant])
+        ok_proj = check_file(MODELS_DIR / spec.mmproj.name, spec.mmproj)
         add("model files", "ok" if ok_main and ok_proj else "fail",
             f"{main.name}: {'ok' if ok_main else 'missing/corrupt'}; mmproj: {'ok' if ok_proj else 'missing/corrupt'}"
             + ("" if deep else " (sha256 cached from download; --deep re-hashes)"),

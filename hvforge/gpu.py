@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 
-from .common import QUANTS, MMPROJ, run
+from .common import DEFAULT_MODEL, LEGACY_MODEL, ModelSpec, model_spec, run
 
 
 def _smi(query: str) -> list[list[str]]:
@@ -77,12 +77,13 @@ def gpu_used_free_mib() -> tuple[int, int]:
     return (best[1], best[2]) if best else (-1, -1)
 
 
-def need_mib(quant: str, ctx_size: int) -> int:
+def need_mib(quant: str, ctx_size: int, spec: ModelSpec | str = DEFAULT_MODEL) -> int:
     """Resident estimate for the vision server: weights + projector + q8_0 KV
-    (~76 KiB/token: 36 layers x 8 KV heads x 128 dims x K+V at q8_0) + compute/encoder buffers.
-    Calibrated on the maintainer rig (Q8_0 at 8k ctx measured ~11.2 GB)."""
-    weights = QUANTS[quant].size + MMPROJ.size
-    kv = ctx_size * 76 * 1024
+    (per-model KiB/token) + compute/encoder buffers. Calibrated on the
+    maintainer rig (8B Q8_0 at 8k measured ~9.8 GB, 9B Q8_0 ~9.6 GB)."""
+    spec = model_spec(spec) if isinstance(spec, str) else spec
+    weights = spec.quants[quant].size + spec.mmproj.size
+    kv = ctx_size * spec.kv_kib_per_token * 1024
     overhead = 900 * 1024 * 1024
     return int((weights + kv + overhead) / (1024 * 1024))
 
@@ -94,13 +95,21 @@ def ctx_for(quant: str) -> int:
     return 4096 if quant == "q4_k_m" else 8192
 
 
+def pick_model(vram_mib: int, override: str | None = None) -> str:
+    """The 9B for cards with >=11 GB; 8 GB cards keep the 8B, whose Q4_K_M
+    working set leaves the desktop its ~1 GB (the 9B's would not)."""
+    if override:
+        return model_spec(override.lower()).key
+    return DEFAULT_MODEL if vram_mib >= 11 * 1024 else LEGACY_MODEL
+
+
 def pick_quant(vram_mib: int, override: str | None = None) -> str:
     """Largest quant whose full working set fits the card with ~1.5 GB left
     for the desktop: 16 GB cards get Q8_0, 12 GB Q6_K, 8 GB Q4_K_M."""
     if override:
         key = override.lower().replace("-", "_")
-        if key not in QUANTS:
-            raise ValueError(f"unknown quant {override!r}; choose one of {', '.join(QUANTS)}")
+        if key not in ("q8_0", "q6_k", "q4_k_m"):
+            raise ValueError(f"unknown quant {override!r}; choose one of q8_0, q6_k, q4_k_m")
         return key
     if vram_mib >= 15 * 1024:
         return "q8_0"

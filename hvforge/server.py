@@ -23,8 +23,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from .common import (MMPROJ, MODEL_ALIAS, MODELS_DIR, ROOT, RUNTIME_DIR, SERVER_LOG, SERVER_STATE_PATH, FileLock,
-                     atomic_write_json, base_url, load_record, local_urlopen, log, read_json, rotate, run)
+from .common import (MODEL_ALIAS, MODELS_DIR, ROOT, RUNTIME_DIR, SERVER_LOG, SERVER_STATE_PATH, FileLock,
+                     atomic_write_json, base_url, load_record, local_urlopen, log, model_spec, read_json, rotate, run)
 from .download import ensure_runtime
 from .gpu import gpu_used_free_mib, need_mib
 
@@ -133,6 +133,8 @@ def build_server_args(exe, rec: dict, main_gguf: Path, mmproj: Path) -> list[str
             "--image-min-tokens", str(int(rec["image_min_tokens"])),
             "--image-max-tokens", str(int(rec["image_max_tokens"])),
             "--cache-type-k", cache, "--cache-type-v", cache]
+    # per-model flags (thinking off for Qwen3.5, Qwen sampling) from the pin
+    args += list(model_spec(rec).server_extra)
     if rec.get("load_mode"):
         args += ["--load-mode", str(rec["load_mode"])]
     if int(rec.get("sleep_idle_seconds") or 0) > 0:
@@ -149,7 +151,7 @@ def server_flags(rec: dict) -> list[str]:
 def model_paths(rec: dict) -> tuple[Path, Path]:
     if not rec.get("main_gguf"):
         raise RuntimeError("no install record — run: python hermes_vision.py install")
-    return MODELS_DIR / rec["main_gguf"], MODELS_DIR / (rec.get("mmproj") or MMPROJ.name)
+    return MODELS_DIR / rec["main_gguf"], MODELS_DIR / (rec.get("mmproj") or model_spec(rec).mmproj.name)
 
 
 # --------------------------------------------------------------- lifecycle
@@ -199,7 +201,7 @@ def make_room(rec: dict, wait_idle_s: int = 600) -> str:
     Never evicts it mid-request or mid-load: waits (bounded) until it is idle,
     so another agent's consult finishes instead of dying."""
     used, free = gpu_used_free_mib()
-    need = need_mib(rec.get("quant") or "q8_0", int(rec["ctx_size"]))
+    need = need_mib(rec.get("quant") or "q8_0", int(rec["ctx_size"]), model_spec(rec))
     if free < 0 or free >= need:
         return ""
     holders = [p for p in port_pids(BACKROOM_TEXT_PORT) if is_llama(p)]

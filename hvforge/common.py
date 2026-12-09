@@ -45,23 +45,77 @@ class Artifact:
         return round(self.size / 1e9, 2)
 
 
-# ------------------------------------------------------------------ model pin
-# Pinned to an exact Hugging Face revision so `main` moving upstream can never
-# swap weights under an existing install. Sizes and sha256 come from the HF
-# tree API for that revision (LFS oid == sha256 of the file).
-HF_REPO = "HauhauCS/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive"
-HF_REVISION = "131a3da6324520b0471196ed0012386d701543a6"
-HF_BASE = f"https://huggingface.co/{HF_REPO}/resolve/{HF_REVISION}"
-QUANTS: dict[str, Artifact] = {
-    "q8_0": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q8_0.gguf", 8709519456,
-                     "5ab780e687ee9fcfcfa4bcc83fd6f749dce55039eddb76d8b3817d63c9ebeee9"),
-    "q6_k": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf", 6725900384,
-                     "0447bbaea9f2844b9ca5fa975c04d56d44a5e53deb37ae4497e46194fde508cf"),
-    "q4_k_m": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf", 5027784800,
-                       "56ffae5a3741a9d46ee88520c4511fbc610d7ff67d0f8e7e4dd98b102fe5f016"),
+# ------------------------------------------------------------------ model pins
+# Each model is pinned to an exact Hugging Face revision so `main` moving
+# upstream can never swap weights under an existing install. Sizes and sha256
+# come from the HF tree API for that revision (LFS oid == sha256 of the file).
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    key: str
+    label: str
+    repo: str
+    revision: str
+    quants: dict
+    mmproj: Artifact
+    kv_kib_per_token: int      # q8_0 KV estimate, for the VRAM fit check
+    server_extra: tuple = ()   # llama-server flags this model needs
+
+    @property
+    def base(self) -> str:
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}"
+
+
+# Qwen's recommended non-thinking sampling for both families; without the
+# presence penalty long tag lists were measured looping into "no_X, no_Y, ..."
+# until the token cap (B1 bench, 2026-12-08). Clients still set temperature.
+QWEN_SAMPLING = ("--top-k", "20", "--top-p", "0.8", "--presence-penalty", "1.5")
+
+MODELS: dict[str, ModelSpec] = {
+    # Default since 0.4.0: more accurate on explicit photographs (pose, anatomy,
+    # who-is-where) than the 8B in a side-by-side on the same probes, same speed
+    # class and VRAM. Thinking is switched off server-side: with it on, every
+    # probe spent its whole token budget thinking and returned no answer.
+    "qwen35-9b": ModelSpec(
+        "qwen35-9b", "Qwen3.5-9B Uncensored Aggressive",
+        "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive", "0a41c68809d375475f954be12ba7c40efa56c2a9",
+        {"q8_0": Artifact("Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q8_0.gguf", 9527501184,
+                          "99e7f2201c0046b05d2825e4d8be6a2efad2b87b071cd55d37bdd9fbe201a58b"),
+         "q6_k": Artifact("Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf", 7359259008,
+                          "c0ba7beb68fd3fe47891bd549486d38dcf62d00817296ea314ad37017f5a4986"),
+         "q4_k_m": Artifact("Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf", 5627044224,
+                            "2ca636d9e81d3d23ca9b60c234fe185d30ec082eeba69ce770fdb0c76559a4f5")},
+        Artifact("mmproj-Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-BF16.gguf", 921704448,
+                 "05f662501f8bd45607b079723a3e238a4e888fd085a10a53f4057a0e250f6934"),
+        # hybrid attention: only every 4th layer keeps a KV cache
+        kv_kib_per_token=24, server_extra=("--reasoning-budget", "0") + QWEN_SAMPLING),
+    "qwen3vl-8b": ModelSpec(
+        "qwen3vl-8b", "Qwen3-VL-8B Uncensored Aggressive",
+        "HauhauCS/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive", "131a3da6324520b0471196ed0012386d701543a6",
+        {"q8_0": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q8_0.gguf", 8709519456,
+                          "5ab780e687ee9fcfcfa4bcc83fd6f749dce55039eddb76d8b3817d63c9ebeee9"),
+         "q6_k": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf", 6725900384,
+                          "0447bbaea9f2844b9ca5fa975c04d56d44a5e53deb37ae4497e46194fde508cf"),
+         "q4_k_m": Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf", 5027784800,
+                            "56ffae5a3741a9d46ee88520c4511fbc610d7ff67d0f8e7e4dd98b102fe5f016")},
+        Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-mmproj-f16.gguf", 1162568832,
+                 "a36cc092c85e262bc7339a81c4940bd8866e27a1eb004a8ceb2f03a3d9b8a2b8"),
+        # 36 layers x 8 KV heads x 128 dims x K+V at q8_0
+        kv_kib_per_token=76, server_extra=QWEN_SAMPLING),
 }
-MMPROJ = Artifact("Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-mmproj-f16.gguf", 1162568832,
-                  "a36cc092c85e262bc7339a81c4940bd8866e27a1eb004a8ceb2f03a3d9b8a2b8")
+DEFAULT_MODEL = "qwen35-9b"
+LEGACY_MODEL = "qwen3vl-8b"  # what installs from before 0.4.0 (no "model" key) hold
+
+
+def model_spec(rec_or_key) -> ModelSpec:
+    """The ModelSpec for an install record (or a model key). A record without a
+    model key predates 0.4.0 and therefore holds the 8B."""
+    key = rec_or_key if isinstance(rec_or_key, str) else (rec_or_key.get("model") or LEGACY_MODEL)
+    if key not in MODELS:
+        raise ValueError(f"unknown model {key!r}; choose one of {', '.join(MODELS)}")
+    return MODELS[key]
+
 
 # ---------------------------------------------------------------- runtime pin
 # Official ggml-org release asset; sha256 is the GitHub asset digest.
@@ -233,9 +287,10 @@ def load_record() -> dict:
     `exists` tells callers whether an install actually happened."""
     raw = read_json(RECORD_PATH, None)
     rec = dict(DEFAULTS)
-    rec.update({"quant": None, "main_gguf": None, "mmproj": MMPROJ.name})
+    rec.update({"quant": None, "main_gguf": None, "mmproj": None, "model": None})
     if isinstance(raw, dict):
         rec.update({k: v for k, v in raw.items() if v is not None})
+        rec["model"] = rec.get("model") or LEGACY_MODEL
     rec["exists"] = isinstance(raw, dict)
     rec["model_alias"] = MODEL_ALIAS
     rec["base_url"] = f"http://127.0.0.1:{int(rec['port'])}/v1"
@@ -248,8 +303,11 @@ def save_record(rec: dict) -> None:
     out["model_alias"] = MODEL_ALIAS
     out["base_url"] = f"http://127.0.0.1:{int(out['port'])}/v1"
     out["llama_tag"] = LLAMA_TAG
-    out["hf_repo"] = HF_REPO
-    out["hf_revision"] = HF_REVISION
+    spec = model_spec(out.get("model") or DEFAULT_MODEL)
+    out["model"] = spec.key
+    out["mmproj"] = out.get("mmproj") or spec.mmproj.name  # Backroom reads it
+    out["hf_repo"] = spec.repo
+    out["hf_revision"] = spec.revision
     out["forge_version"] = __version__
     out.setdefault("installed_at", datetime.now().isoformat(timespec="seconds"))
     out["updated_at"] = datetime.now().isoformat(timespec="seconds")
