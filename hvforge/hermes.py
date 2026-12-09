@@ -1,5 +1,7 @@
-"""Hermes Agent wiring: point every profile's `auxiliary.vision` at the local
-server, and put it back exactly as it was.
+"""Hermes Agent wiring: point the declared profiles' `auxiliary.vision` at the
+local server (profiles outside the declared set keep their provider's vision
+by design; declare a set with `set --hermes-profiles`), and put it back
+exactly as it was.
 
 Writes go through `hermes config set` (Hermes validates keys and routes the
 api_key into the profile's .env). Reads parse config.yaml directly: one

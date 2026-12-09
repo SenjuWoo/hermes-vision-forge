@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.1 — 2026-12-08
+
+**Changed**
+- Routing wording (skill, MCP instructions, README): the vision specialist
+  is now "not a *technical* advisor" — never consult it for code,
+  architecture or technical decisions, but **do** consult it for NSFW and
+  other content planning tied to an image (pose, caption, scene or
+  character detail). The earlier blanket "never consult it for plans"
+  wrongly ruled out exactly that use. No behaviour change in the tools
+  themselves.
+- Docs and CLI help now frame Hermes wiring consistently as a declared
+  set: only profiles declared via `set --hermes-profiles` route vision to
+  the local server; profiles not declared keep their provider's vision by
+  design. Wording only — the declared-set behaviour is unchanged.
+
 ## 0.4.0 — 2026-12-08
 
 **New**

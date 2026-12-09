@@ -135,7 +135,9 @@ def handle(req: dict) -> dict | None:
                                  "frank description your own vision would refuse or soften, and vision_verify to check "
                                  "another model's caption of such an image. It is a ~9B model: for UI screenshots, "
                                  "layout, small text and technical judgement your own (stronger) vision comes first. "
-                                 "A vision specialist, not an advisor: never consult it on code, plans or decisions."),
+                                 "A vision specialist, not a technical advisor: never consult it on code, architecture "
+                                 "or technical decisions; do consult it for NSFW/content planning tied to an image "
+                                 "(pose, caption, scene or character detail)."),
             }
         elif method == "ping":
             result = {}

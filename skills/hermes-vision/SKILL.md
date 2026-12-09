@@ -22,8 +22,10 @@ Not for: UI screenshots, layout, small print or technical judgement on
 ordinary images - your own (stronger) vision comes first there. This is a
 ~9B model; use it as the frank witness on adult and explicit pixels.
 
-It is a vision specialist, not an advisor: never consult it for code, plans,
-architecture or other technical decisions - those go to the frontier model.
+It is a vision specialist, not a technical advisor: never consult it for code,
+architecture or technical decisions - those go to the frontier model. Content
+planning tied to an image is its job: for NSFW/adult scene, pose, caption or
+character planning, consult it (describe/verify) for what is actually shown.
 
 ## How
 

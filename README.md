@@ -18,13 +18,16 @@ Cloud vision models refuse or sanitize explicit images, and Hermes' image
 descriptions run through the same cloud model as the chat. Hermes Vision
 Forge downloads the strongest open vision-language model that comfortably
 fits a ~12 GB VRAM budget, serves it locally with a bundled llama.cpp
-server, points your Hermes profiles' auxiliary vision at it (all, or a declared set), and hands the
+server, points the declared Hermes profiles' auxiliary vision at it (profiles
+not declared keep their provider's vision by design), and hands the
 same model to every other AI tool on the machine as an MCP server — so
 describing an image is a local GPU job that answers frankly.
 
 **What it is not:** an advisor, a chat model, a hosted service, or a general
 inference server. It is a vision specialist: it reports what is in the pixels.
-Code review, planning and technical judgement belong to your frontier model. In Hermes it only replaces the auxiliary vision path (image
+Code review, technical planning and technical judgement belong to your frontier model;
+planning about an image's content — including NSFW pose, caption, scene or character
+detail — is exactly what to consult it for. In Hermes it only replaces the auxiliary vision path (image
 describes); your main model, tools and settings are untouched, and the
 wiring is reversible with one `restore` command.
 
@@ -53,9 +56,9 @@ wiring is reversible with one `restore` command.
   server that is still loading is adopted instead of duplicated, a sibling
   text server is only swapped out when it is idle, and idle weights leave
   VRAM after 10 minutes and come back on the next request.
-- **Hermes profiles wired, reversibly.** Every profile by default, or a
-  chosen set (`set --hermes-profiles`), e.g. the creative ones, leaving
-  UI/code profiles on their provider's vision. Only the `auxiliary.vision`
+- **Hermes profiles wired, reversibly.** Only profiles declared for local
+  vision are wired (`set --hermes-profiles all|name,name`); profiles not in
+  the declared set keep their provider's vision by design. Only the `auxiliary.vision`
   keys that differ are set (through Hermes' own `config set`, backup
   first); their previous values are recorded and `restore` sets exactly
   those back.
@@ -149,7 +152,7 @@ retry, so scripts can tell.
 | `set --model qwen35-9b\|qwen3vl-8b` | Switch the vision model (downloads + verifies it if missing; the other model's files stay, so switching back is instant) |
 | `start` / `stop` / `restart` | Hidden server start (adopts one already loading) / stop and free VRAM |
 | `set --port --ctx --image-min-tokens --image-max-tokens --idle-sleep --load-mode` | Change a setting; applied to the server and to Hermes |
-| `set --hermes-profiles creative,sillytavern` | Wire only these Hermes profiles (`all` = every profile, the default); the rest keep their provider's vision |
+| `set --hermes-profiles all\|name,name` | Declare which Hermes profiles route vision to the local server; profiles not declared keep their provider's vision by design |
 | `test [--full] [--image FILE --expect word,word]` | Smoke test; `--full` adds the nude photograph probe |
 | `describe` / `verify` | Use the model from a shell (above) |
 | `mcp` | Run the stdio MCP server (what clients launch) |

@@ -19,8 +19,8 @@ def _settings_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--idle-sleep", type=int, dest="sleep_idle_seconds",
                    help=f"unload weights from VRAM after N idle seconds, 0 = never (default {DEFAULTS['sleep_idle_seconds']})")
     p.add_argument("--hermes-profiles", metavar="all|NAME,NAME",
-                   help="Hermes profiles whose auxiliary.vision uses the local model (default all); "
-                        "e.g. creative,sillytavern keeps UI/code profiles on their provider's vision")
+                   help="Hermes profiles declared to use the local model (all|NAME,NAME); "
+                        "profiles not declared keep their provider's vision by design")
     p.add_argument("--load-mode", choices=["auto", "mmap", "none", "dio"],
                    help="llama.cpp model loading mode (default: recorded / auto)")
 
@@ -200,7 +200,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("set", help="change model or server settings (port, ctx, image tokens, idle sleep) and apply them")
     p.add_argument("--model", choices=list(MODELS), help="switch the vision model (downloads it if missing)")
     _settings_args(p)
-    sub.add_parser("configure", help="wire every Hermes profile's auxiliary.vision to the local server")
+    sub.add_parser("configure", help="wire the declared Hermes profiles' auxiliary.vision to the local server")
     sub.add_parser("start", help="start the vision server (hidden); adopts one that is already loading")
     sub.add_parser("stop", help="stop the vision server and free its VRAM")
     sub.add_parser("restart", help="stop, then start the vision server")

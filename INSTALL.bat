@@ -1,8 +1,8 @@
 @echo off
 REM Hermes-Vision-Forge one-click install.
 REM Detects your GPU, downloads and verifies the uncensored vision model and
-REM the llama.cpp runtime, starts the local vision server, wires every Hermes
-REM profile, registers the vision tools with Claude Code / Codex / Grok / Kimi,
+REM the llama.cpp runtime, starts the local vision server, wires the declared Hermes
+REM profile set (profiles not declared keep their provider's vision), registers the vision tools with Claude Code / Codex / Grok / Kimi,
 REM and runs a vision smoke test. The model download is the longest step.
 setlocal
 cd /d "%~dp0"
