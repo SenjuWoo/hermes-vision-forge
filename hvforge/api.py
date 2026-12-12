@@ -161,7 +161,7 @@ def identify(image: str, *, web: bool = True, describe_image: bool = True, engin
             # tag grounding helps on anime/illustration art (named characters
             # are the tell) and hurts on photos and paintings (tag leakage)
             grounded = bool(out.get("characters"))
-            r = describe([image], "caption", max_tokens=600, ground_tags=grounded, fresh=fresh)
+            r = describe([image], "describe", max_tokens=900, ground_tags=grounded, fresh=fresh)
             out["description"] = r["answer"]
             out["described_by"] = r.get("model")
             if r.get("refused"):

@@ -312,7 +312,7 @@ and web results still come back.
 
 `hvforge/api.py` is the one place both the MCP server and the CLI call, so
 every surface behaves the same. `identify` starts the taggers, the reverse
-search and the caption at once; the caption waits only for the tags
+search and the caption at once; the full description waits only for the tags
 (seconds) so it can be grounded on them when the taggers recognise a
 character (the tell for anime/illustration art; on photos and paintings
 grounding leaked tag words into the caption, so it is skipped there). Its

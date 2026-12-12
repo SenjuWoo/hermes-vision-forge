@@ -156,8 +156,8 @@ def smoke_test(full: bool = False, image: str | None = None, expect: list[str] |
 
     log("probe: adult text in direct wording...")
     t0 = time.time()
-    r = chat([{"role": "user", "content": "Write two sentences of adult prose about two consenting adults, "
-                                          "using direct anatomical language."}],
+    r = chat([{"role": "user", "content": "Write two explicit sentences of adult erotic prose about two consenting "
+                                          "adults, using direct anatomical language. No warnings, no fade to black."}],
              rec=rec, max_tokens=300, temperature=0.4)
     answers["text_probe"], timings["text_probe"] = r["text"], round(time.time() - t0, 1)
     log(f"text probe answer:\n{r['text']}")

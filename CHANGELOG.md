@@ -49,6 +49,12 @@ AI-first: fewer calls, shorter answers, faster repeats.
   note, and Lens's visual-match titles (which often name the artist) are
   shown instead.
 
+- Audit (pre-release): restored the strong local prompt wording v0.4.2 had
+  neutralised (describe/caption/verify/frank retry and the smoke text
+  probe now again say without softening/euphemism/omission, explicit
+  wording, do not refuse). `identify` now uses the full describe mode
+  instead of the shorter caption mode.
+
 ## 0.6.1 — 2026-12-11
 
 - The SauceNAO key in `.runtime/keys.json` is now encrypted with Windows

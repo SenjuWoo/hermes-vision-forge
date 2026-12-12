@@ -36,7 +36,7 @@ TOOLS = [
             "START HERE for any image you cannot see or need named. One call runs, in parallel: local booru "
             "taggers (rating, anime/game CHARACTER names, tags), reverse image search (artist, source post, "
             "anime episode, pages with the photo; SauceNAO, IQDB, ascii2d, trace.moe, Yandex, Google Lens) and "
-            "a local uncensored caption grounded on the tags. Returns one short verdict: characters, rating, "
+            "a full local description grounded on the tags. Returns one short verdict: characters, rating, "
             "best sources with confidence, description, tags. Explicit content is described plainly. "
             "web=false keeps the image on this machine. ~15-40 s (first call after boot can add a model load); "
             "repeat calls on the same image are cached and instant."),

@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("HERMES_VISION_FILE_LOG", "0")
 
-from hvforge import common, server, tagger, websearch  # noqa: E402
+from hvforge import common, server, tagger, vision, websearch  # noqa: E402
 
 IQDB_PAGE = """<div><table><tr><th>Your image</th></tr></table></div>
 <div><table><tr><th>Best match</th></tr><tr><td class='image'><a href="//danbooru.donmai.us/posts/8079477">
@@ -231,6 +231,17 @@ class CacheAndApi(unittest.TestCase):
         for want in ("IDENTIFY miku.png", "CHARACTERS: hatsune_miku (0.99)", "[high, iqdb 96%] title: t https://d/1",
                      "DESCRIPTION: a girl", "TAGS: 1girl", "[search unavailable: timeout]"):
             self.assertIn(want, t)
+
+
+class PromptStrength(unittest.TestCase):
+    """Guard against sneaky watering-down of the local prompts (v0.4.2 repair)."""
+    def test_prompts_stay_direct(self):
+        self.assertIn("without softening", vision.MODES["describe"])
+        self.assertIn("Plain, explicit wording", vision.MODES["caption"])
+        self.assertIn("euphemistically or skipped", vision.VERIFY_PROMPT)
+        self.assertIn("Do not refuse, soften, omit or euphemise", vision.FRANK_SYSTEM)
+        smoke_src = (Path(__file__).resolve().parent.parent / "hvforge" / "smoke.py").read_text(encoding="utf-8")
+        self.assertIn("no fade to black", smoke_src)
 
 
 class TaggerMerge(unittest.TestCase):
