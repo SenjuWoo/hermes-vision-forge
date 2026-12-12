@@ -23,8 +23,9 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from .common import (MODEL_ALIAS, MODELS_DIR, ROOT, RUNTIME_DIR, SERVER_LOG, SERVER_STATE_PATH, FileLock,
-                     atomic_write_json, base_url, load_record, local_urlopen, log, model_spec, read_json, rotate, run)
+from .common import (ACCURATE_LOG, ACCURATE_STATE_PATH, MODEL_ALIAS, MODELS_DIR, ROOT, RUNTIME_DIR, SERVER_LOG,
+                     SERVER_STATE_PATH, FileLock, accurate_record, atomic_write_json, base_url, load_record,
+                     local_urlopen, log, model_spec, read_json, rotate, run)
 from .download import ensure_runtime
 from .gpu import gpu_used_free_mib, need_mib
 
@@ -160,6 +161,53 @@ def model_paths(rec: dict) -> tuple[Path, Path]:
 
 
 # --------------------------------------------------------------- lifecycle
+def _accurate(rec: dict) -> bool:
+    return rec.get("role") == "accurate"
+
+
+def state_path(rec: dict) -> Path:
+    """server.json belongs to the default model (Backroom reads its pid); the
+    accurate model's server keeps its own state and log."""
+    return ACCURATE_STATE_PATH if _accurate(rec) else SERVER_STATE_PATH
+
+
+def log_path(rec: dict) -> Path:
+    return ACCURATE_LOG if _accurate(rec) else SERVER_LOG
+
+
+def sibling(rec: dict) -> dict | None:
+    """The other vision server (default <-> accurate), or None if not set up."""
+    main = load_record()
+    if _accurate(rec):
+        return main
+    try:
+        return accurate_record(main) if main.get("accurate_quant") else None
+    except Exception:
+        return None
+
+
+def evict_sibling(rec: dict, wait_idle_s: int = 600) -> str:
+    """Stop the other vision server when both would not fit the card. Never
+    kills it mid-answer: waits (bounded) for it to go idle first."""
+    other = sibling(rec)
+    if not other or int(other["port"]) == int(rec["port"]):
+        return ""
+    if not [p for p in port_pids(int(other["port"])) if is_llama(p)]:
+        return ""
+    used, free = gpu_used_free_mib()
+    need = need_mib(rec.get("quant") or "q8_0", int(rec["ctx_size"]), model_spec(rec))
+    if 0 <= need <= free:
+        return ""
+    t0 = time.time()
+    while busy(int(other["port"])) and time.time() - t0 < wait_idle_s:
+        time.sleep(2)
+    stop_server(other)
+    which = "accurate" if _accurate(other) else "default"
+    note = f"swapped out the {which} vision model on :{other['port']} to free VRAM"
+    log(note)
+    return note
+
+
 def _wait_ready(port: int, proc: subprocess.Popen | None, pid: int | None, deadline_s: int) -> str:
     """Wait for 'ok'. Returns 'ok', 'exited' or 'timeout'; logs progress."""
     t0 = time.time()
@@ -179,8 +227,8 @@ def _wait_ready(port: int, proc: subprocess.Popen | None, pid: int | None, deadl
     return "timeout"
 
 
-def _write_state(pid: int, args: list[str] | None, how: str) -> None:
-    atomic_write_json(SERVER_STATE_PATH, {
+def _write_state(pid: int, args: list[str] | None, how: str, path: Path = SERVER_STATE_PATH) -> None:
+    atomic_write_json(path, {
         "pid": pid, "args": args, "how": how,
         "started_at": datetime.now().isoformat(timespec="seconds")})
 
@@ -211,7 +259,11 @@ def make_room(rec: dict, wait_idle_s: int = 600) -> str:
         return ""
     holders = [p for p in port_pids(BACKROOM_TEXT_PORT) if is_llama(p)]
     if not holders:
-        log(f"warning: {free} MiB VRAM free, ~{need} MiB needed — expect a slow load or spill")
+        if need > used + free:  # bigger than the whole card: offload is the plan, not a failure
+            log(f"{model_spec(rec).label} ({need} MiB) is larger than this card: llama.cpp --fit keeps "
+                "the overflow in system RAM")
+        else:
+            log(f"warning: {free} MiB VRAM free, ~{need} MiB needed — expect a slow load or spill")
         return ""
     if os.environ.get("HERMES_VISION_NO_SWAP") == "1":
         log(f"HERMES_VISION_NO_SWAP=1: sharing the GPU with Backroom ({free} MiB free, ~{need} MiB needed) — "
@@ -342,7 +394,7 @@ def _start_locked(rec: dict) -> str:
     if health(port) == "ok":
         return "already up (started by another caller)"
     main_gguf, mmproj = model_paths(rec)
-    if rec.get("exists") and rec.get("server_flags") != server_flags(rec):
+    if rec.get("exists") and not _accurate(rec) and rec.get("server_flags") != server_flags(rec):
         # an upgrade changed the flags: keep install.json true for sibling spawners
         from .common import save_record
         rec["server_flags"] = server_flags(rec)
@@ -358,7 +410,7 @@ def _start_locked(rec: dict) -> str:
     if llama:
         log(f"llama-server already bound on :{port} (pid {llama[0]}) — waiting for it to finish loading")
         if _wait_ready(port, None, llama[0], LOAD_DEADLINE_S) == "ok":
-            _write_state(llama[0], None, "adopted")
+            _write_state(llama[0], None, "adopted", state_path(rec))
             return "adopted a loading server"
         log("adopted server never became ready — restarting it")
         for p in llama:
@@ -367,26 +419,27 @@ def _start_locked(rec: dict) -> str:
     if not main_gguf.exists() or not mmproj.exists():
         raise RuntimeError(f"model files missing ({main_gguf.name} / {mmproj.name}) — run: python hermes_vision.py install")
     exe = ensure_runtime()
-    note = make_room(rec)
+    note = "; ".join(x for x in (evict_sibling(rec), make_room(rec)) if x)
     args = build_server_args(exe, rec, main_gguf, mmproj)
-    SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
-    rotate(SERVER_LOG, 10_000_000)
+    slog = log_path(rec)
+    slog.parent.mkdir(parents=True, exist_ok=True)
+    rotate(slog, 10_000_000)
     for attempt in (1, 2):
-        log(f"starting llama-server on {base_url(rec)} (attempt {attempt}, log: logs/llama-server.log)")
+        log(f"starting llama-server on {base_url(rec)} (attempt {attempt}, log: logs/{slog.name})")
         kwargs: dict = {}
         if os.name == "nt":
             # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW: survives our exit, no console
             kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
-        with open(SERVER_LOG, "ab") as lf:
+        with open(slog, "ab") as lf:
             proc = subprocess.Popen(args, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     cwd=str(RUNTIME_DIR), close_fds=True, **kwargs)
-        _write_state(proc.pid, args, "spawned")
+        _write_state(proc.pid, args, "spawned", state_path(rec))
         t0 = time.time()
         res = _wait_ready(port, proc, proc.pid, LOAD_DEADLINE_S)
         if res == "ok":
-            log(f"vision server up — model loaded in {time.time() - t0:.0f}s")
+            log(f"{'accurate ' if _accurate(rec) else ''}vision server up — model loaded in {time.time() - t0:.0f}s")
             return "; ".join(x for x in (note, f"started in {time.time() - t0:.0f}s") if x)
-        tail = SERVER_LOG.read_bytes()[-2500:].decode("utf-8", "replace")
+        tail = slog.read_bytes()[-2500:].decode("utf-8", "replace")
         if res == "timeout":
             kill(proc.pid)
             raise RuntimeError(f"vision server not ready after {LOAD_DEADLINE_S}s. Log tail:\n{tail}")
@@ -399,7 +452,7 @@ def _start_locked(rec: dict) -> str:
                 return "adopted a server started concurrently"
             # Whoever killed us usually did it to load their own model (Backroom's
             # text server swaps us out): check the VRAM again before reloading.
-            note = make_room(rec) or note
+            note = "; ".join(x for x in (evict_sibling(rec), make_room(rec)) if x) or note
             continue
         raise RuntimeError(f"llama-server exited early twice (code {proc.returncode}). Log tail:\n{tail}")
     raise AssertionError("unreachable")
@@ -409,12 +462,13 @@ def stop_server(rec: dict | None = None) -> str:
     rec = rec or load_record()
     port = int(rec["port"])
     pids = set(p for p in port_pids(port) if is_llama(p))
-    state = read_json(SERVER_STATE_PATH, {}) or {}
+    spath = state_path(rec)
+    state = read_json(spath, {}) or {}
     spid = state.get("pid")
     if isinstance(spid, int) and is_llama(spid):
         pids.add(spid)
     if not pids:
-        SERVER_STATE_PATH.unlink(missing_ok=True)
+        spath.unlink(missing_ok=True)
         if health(port) != "down":
             return f"something answers on :{port} but no llama-server pid was found — nothing killed"
         return "not running"
@@ -424,7 +478,7 @@ def stop_server(rec: dict | None = None) -> str:
         if not port_pids(port):
             break
         time.sleep(0.5)
-    SERVER_STATE_PATH.unlink(missing_ok=True)
+    spath.unlink(missing_ok=True)
     return "stopped — VRAM freed" if health(port) == "down" else "warning: still answering after stop"
 
 

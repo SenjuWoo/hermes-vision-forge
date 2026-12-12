@@ -21,6 +21,8 @@ def _settings_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--hermes-profiles", metavar="all|NAME,NAME",
                    help="Hermes profiles declared to use the local model (all|NAME,NAME); "
                         "profiles not declared keep their provider's vision by design")
+    p.add_argument("--accurate-idle", type=int, dest="accurate_idle_restore_seconds",
+                   help="swap the default model back after the accurate model idles N seconds (default 300)")
     p.add_argument("--load-mode", choices=["auto", "mmap", "none", "dio"],
                    help="llama.cpp model loading mode (default: recorded / auto)")
 
@@ -35,7 +37,8 @@ def _model_quant(rec: dict, args, vram_mib: int) -> tuple[str, str]:
 
 def _apply_settings(rec: dict, args) -> list[str]:
     changed = []
-    for k in ("port", "ctx_size", "image_min_tokens", "image_max_tokens", "sleep_idle_seconds", "load_mode"):
+    for k in ("port", "ctx_size", "image_min_tokens", "image_max_tokens", "sleep_idle_seconds", "load_mode",
+              "accurate_idle_restore_seconds"):
         v = getattr(args, k, None)
         if v is not None and rec.get(k) != v:
             rec[k] = None if (k == "load_mode" and v == "auto") else v
@@ -71,7 +74,9 @@ def cmd_install(args) -> int:
     changed = _apply_settings(rec, args)
     if args.dry_run:
         log("dry run: would download/verify model + llama.cpp, start the server, wire "
-            f"{len(targets(rec))} Hermes profile(s), register MCP clients, and run the smoke test")
+            f"{len(targets(rec))} Hermes profile(s), register MCP clients, "
+            + ("" if args.no_taggers else "install the local booru taggers, ")
+            + ("download the accurate model, " if args.accurate else "") + "and run the smoke test")
         return 0
     cache = rec.get("verified") or {}
     download_model(spec, quant, cache)
@@ -80,7 +85,7 @@ def cmd_install(args) -> int:
     # still on other weights (e.g. after `download --model` updated the record).
     running = (server_info(rec).get("model_path") or "") if rec["exists"] else ""
     swap = (rec.get("main_gguf") not in (None, art.name)
-            or any(k != "hermes_profiles" for k in changed)
+            or any(k not in ("hermes_profiles", "accurate_idle_restore_seconds") for k in changed)
             or bool(running and not running.replace("\\", "/").endswith("/" + art.name)))
     rec.update({"model": model, "quant": quant, "main_gguf": art.name, "mmproj": spec.mmproj.name, "verified": cache})
     rec["server_flags"] = server_flags(rec)
@@ -98,6 +103,15 @@ def cmd_install(args) -> int:
     if not args.no_autostart:
         from .autostart import install_autostart
         install_autostart()
+    if not args.no_taggers:
+        from . import tagger
+        try:
+            tagger.install()
+        except Exception as e:  # the vision server works without them
+            log(f"tagger install failed ({e}) — retry with: python hermes_vision.py install-taggers")
+    if args.accurate:
+        from . import accurate
+        accurate.install(args.accurate if args.accurate != "auto" else None)
     rc = smoke_test()
     log("INSTALL COMPLETE — start a NEW Hermes chat (or restart your AI apps) to use local vision."
         if rc == 0 else "install finished but the smoke test FAILED — see above")
@@ -149,7 +163,7 @@ def cmd_set(args) -> int:
     if not changed:
         log("nothing to change")
         return 0
-    server_keys = [k for k in changed if k != "hermes_profiles"]
+    server_keys = [k for k in changed if k not in ("hermes_profiles", "accurate_idle_restore_seconds")]
     was_up = bool(server_keys) and (server_up(dict(rec, port=old_port)) or bool(port_pids(old_port)))
     if was_up:
         stop_server(dict(rec, port=old_port))
@@ -166,8 +180,14 @@ def cmd_set(args) -> int:
 
 def cmd_describe(args) -> int:
     from .vision import describe, verify
+    if args.cmd != "verify" and getattr(args, "ground_tags", False):
+        from .tagger import grounding_prompt
+        args.prompt = grounding_prompt(args.images, args.prompt or "")
     if args.cmd == "verify":
         r = verify(args.image, args.claim, rec=load_record())
+    elif getattr(args, "accurate", False):
+        from . import accurate
+        r = accurate.describe(args.images, args.prompt or "", args.mode, args.max_tokens)
     else:
         r = describe(args.images, args.prompt or "", args.mode, args.max_tokens, rec=load_record())
     if args.json:
@@ -194,6 +214,58 @@ def cmd_lens(args) -> int:
     return 0 if (r.get("overview") or r.get("visual_matches") or r.get("web_results")) else 2
 
 
+def _print(text: str) -> None:
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+
+
+def cmd_tags(args) -> int:
+    from .tagger import tag_images
+    th = {}
+    if args.general is not None:
+        th["general"] = args.general
+    if args.character is not None:
+        th["character"] = args.character
+    r = tag_images(args.images, th)
+    if args.json:
+        print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
+    else:
+        _print(r["text"])
+    return 0
+
+
+def cmd_search(args) -> int:
+    from .websearch import reverse_search
+    r = reverse_search(args.image, args.engines)
+    if args.json:
+        print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
+    else:
+        _print(r["text"])
+    found = any((e.get("results") or e.get("overview") or e.get("feature_results")) for e in r["engines"].values())
+    return 0 if found else 2
+
+
+def cmd_saucenao_key(args) -> int:
+    from .websearch import saucenao_key, set_saucenao_key
+    if args.clear:
+        set_saucenao_key("")
+        log("SauceNAO key removed")
+        return 0
+    import getpass
+    key = getpass.getpass("SauceNAO api key (input hidden; saucenao.com > Account > api): ").strip()
+    if not key:
+        log("no key entered — nothing changed")
+        return 1
+    if not all(c.isalnum() for c in key):
+        log("that does not look like a SauceNAO key (letters and digits only) — nothing changed")
+        return 1
+    set_saucenao_key(key)
+    log(f"SauceNAO key saved to .runtime/keys.json ({len(saucenao_key())} chars; never printed or committed)")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hermes_vision.py",
                                  description="Hermes-Vision-Forge: local vision for Hermes and any AI tool")
@@ -206,6 +278,10 @@ def main(argv=None) -> int:
     p.add_argument("--no-autostart", action="store_true", help="skip the logon autostart shortcut")
     p.add_argument("--no-register", action="store_true", help="skip MCP/skill registration for Claude/Codex/Grok/Kimi")
     p.add_argument("--dry-run", action="store_true", help="print the plan and exit")
+    p.add_argument("--no-taggers", action="store_true",
+                   help="skip the local booru taggers (WD EVA02 + Kagami-24k, ~2 GB)")
+    p.add_argument("--accurate", nargs="?", const="auto", choices=["auto", "q4_k_m", "iq3_m"],
+                   help="also download the accurate model, UNSEEN Gemma-4-26B-A4B NSFW (12-17 GB)")
     _settings_args(p)
     p = sub.add_parser("download", help="only download/verify the model files and llama.cpp runtime")
     p.add_argument("--model", choices=list(MODELS))
@@ -226,6 +302,9 @@ def main(argv=None) -> int:
     p.add_argument("--mode", choices=["describe", "caption", "tags", "ocr"], default="describe")
     p.add_argument("--prompt", help="specific question/instruction")
     p.add_argument("--max-tokens", type=int, default=1024)
+    p.add_argument("--accurate", action="store_true", help="answer with the accurate model (Gemma-4-26B-A4B NSFW)")
+    p.add_argument("--ground-tags", action="store_true",
+                   help="anime/illustration: feed the local booru tags + character names to the model first")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p = sub.add_parser("verify", help="check a caption/claim against an image")
     p.add_argument("image")
@@ -237,6 +316,21 @@ def main(argv=None) -> int:
     p.add_argument("--max-matches", type=int, default=25, help="visual matches to print (default 25)")
     p.add_argument("--hl", default="en", help="result language (default en)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
+    p = sub.add_parser("tags", help="booru tags + characters + rating with the local WD EVA02 and Kagami-24k taggers")
+    p.add_argument("images", nargs="+", help="image paths, URLs or data URIs")
+    p.add_argument("--general", type=float, help="general tag threshold (default 0.45)")
+    p.add_argument("--character", type=float, help="character tag threshold (default 0.5)")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("search", help="reverse image search: SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai")
+    p.add_argument("image", help="image path, URL or data URI")
+    p.add_argument("--engines", help="comma list (saucenao,iqdb,ascii2d,tracemoe,yandex,ehentai,lens) or all")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("saucenao-key", help="store your free SauceNAO api key (hidden prompt)")
+    p.add_argument("--clear", action="store_true", help="remove the stored key")
+    sub.add_parser("install-taggers", help="download/export the local booru taggers (WD EVA02 + Kagami-24k)")
+    p = sub.add_parser("install-accurate", help="download the accurate model (UNSEEN Gemma-4-26B-A4B NSFW)")
+    p.add_argument("--quant", choices=["q4_k_m", "iq3_m"], help="default: q4_k_m on 16 GB+, iq3_m below")
+    sub.add_parser("swap-back", help=argparse.SUPPRESS)
     sub.add_parser("mcp", help="run the stdio MCP server (for AI clients)")
     p = sub.add_parser("register", help="register the MCP server + skill with Claude Code, Codex, Grok, Kimi")
     p.add_argument("--apps", help="comma list: claude,grok,codex,kimi,skills (default: all found)")
@@ -280,6 +374,10 @@ def _dispatch(args) -> int:
         rec = load_record()
         if c in ("stop", "restart"):
             log(stop_server(rec))
+            from .server import sibling
+            other = sibling(rec)
+            if other and c == "stop":
+                log(f"accurate model: {stop_server(other)}")
         if c in ("start", "restart"):
             log(start_server(rec))
         return 0
@@ -290,6 +388,23 @@ def _dispatch(args) -> int:
         return cmd_describe(args)
     if c == "lens":
         return cmd_lens(args)
+    if c == "tags":
+        return cmd_tags(args)
+    if c == "search":
+        return cmd_search(args)
+    if c == "saucenao-key":
+        return cmd_saucenao_key(args)
+    if c == "install-taggers":
+        from . import tagger
+        tagger.install()
+        return 0
+    if c == "install-accurate":
+        from . import accurate
+        log(f"accurate model ready ({accurate.install(args.quant)}) — use: describe --accurate IMAGE")
+        return 0
+    if c == "swap-back":
+        from .accurate import swap_back_loop
+        return swap_back_loop()
     if c == "mcp":
         from .mcp import serve
         return serve()

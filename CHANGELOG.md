@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.6.0 — 2026-12-11
+
+**New**
+- **Local booru taggers, offline:** `vision_tags` (MCP) and `tags IMAGE…`.
+  WD EVA02 tagger (2026 canary, Danbooru data to May 2026) gives the rating
+  and recognised anime/game **characters by name**; Kagami-24k adds a 24k
+  general vocabulary. Their general tags are merged (mean score over the
+  models that know the tag, kept at ≥ 0.45). Explicit content is tagged
+  plainly. Runs on the CPU in a few seconds with onnxruntime in a private
+  venv (`.runtime/tagger-venv`), so the forge itself stays stdlib-only.
+  WD EVA02 ships as PyTorch weights only: install exports it to ONNX once
+  and checks the export against PyTorch (max difference ~1e-5), then
+  deletes the export environment. `install` sets the taggers up
+  (`--no-taggers` skips; `install-taggers` adds them to an existing install).
+- **Reverse image search across free engines that do not filter adult
+  content:** `vision_search` (MCP) and `search IMAGE [--engines …]`, all in
+  parallel, merged into one answer: SauceNAO (Pixiv, boorus, E-Hentai:
+  artist, source, characters), IQDB (Danbooru, Gelbooru, Yande.re,
+  Zerochan and more, with their tags), ascii2d (Japanese illustration
+  originals on Pixiv and X, colour and feature search), trace.moe (anime
+  screenshot → title, episode, timestamp), Yandex (pages carrying the
+  image; real photos, people, faces) and E-Hentai (galleries holding the
+  file); `--engines all` adds Google Lens. One failing engine never sinks
+  the rest. SauceNAO is the one opt-in: a free account key, stored with
+  `saucenao-key` (hidden prompt, `.runtime/keys.json`, never printed) or
+  `HERMES_VISION_SAUCENAO_KEY`; without it SauceNAO is skipped.
+- **Accurate model, on demand:** `describe --accurate` / `vision_describe`
+  `accurate: true` answers with UNSEEN Gemma-4-26B-A4B NSFW (`install
+  --accurate` or `install-accurate`; Q4_K_M on 16 GB cards, IQ3_M below).
+  It runs on its own port (8082), swaps the default model out while it
+  works, and a detached watcher swaps the default model back after
+  `set --accurate-idle` seconds idle (default 300), so Hermes, which
+  talks to port 8080 directly, gets its vision back on its own.
+- **Tag-grounded descriptions:** `describe --ground-tags` /
+  `vision_describe` `ground_tags: true` runs the taggers first and hands
+  their tags and character names to the model. On anime art this named
+  the characters and removed a hallucinated object in testing.
+- `status` and `doctor` report taggers, accurate model and SauceNAO key.
+
+**Notes**
+- A/B on six probes (photo, painting, portrait, three Danbooru posts with
+  their tags as ground truth): the 26B did not out-score the default 9B,
+  which matched or beat it on pose; it is a second opinion, not an upgrade.
+  The taggers were the most reliable source for characters, acts and
+  viewpoint on anime art.
+- ascii2d sits behind a Cloudflare check that turns headless browsers
+  away, so it runs in the system browser with its window parked off screen
+  (own profile under `.runtime/ascii2d/`).
+- E-Hentai answered every search in testing with an exact-file lookup (its similarity scan reported off); results say so.
+
 ## 0.5.0 — 2026-12-11
 
 **New**

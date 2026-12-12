@@ -30,7 +30,10 @@ TOOLS = [
             "dataset captions/tags, or a local second opinion. "
             "mode: describe (default, full detailed description), caption (one dense dataset/prompt "
             "paragraph), tags (booru-style tags), ocr (exact text). Pass several images to compare them. "
-            "Optional prompt asks a specific question. First call may take ~30-90 s while the model loads."),
+            "Optional prompt asks a specific question. First call may take ~30-90 s while the model loads. "
+            "accurate=true answers with the bigger UNSEEN Gemma-4-26B-A4B NSFW model instead (when installed): "
+            "use it for a hard image or a second opinion; it swaps in for the default model (~10-60 s load) and "
+            "the default model comes back on its own after a few idle minutes."),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -40,7 +43,51 @@ TOOLS = [
                 "mode": {"type": "string", "enum": ["describe", "caption", "tags", "ocr"], "default": "describe"},
                 "prompt": {"type": "string", "description": "Optional specific question or instruction."},
                 "max_tokens": {"type": "integer", "default": 1024, "minimum": 32, "maximum": 4096},
+                "accurate": {"type": "boolean", "default": False,
+                             "description": "Use the bigger accurate model (Gemma-4-26B-A4B NSFW)."},
+                "ground_tags": {"type": "boolean", "default": False, "description": (
+                    "Anime/illustration art: run the local booru taggers first and give their tags and "
+                    "character names to the model (fewer hallucinations, correct names).")},
             },
+        },
+    },
+    {
+        "name": "vision_tags",
+        "description": (
+            "Booru tags from two LOCAL taggers (WD EVA02 2026 + Kagami-24k, offline, a few seconds, no GPU "
+            "needed): rating (general/sensitive/questionable/explicit), recognised anime/game CHARACTERS by "
+            "name, and Danbooru general tags with scores — explicit content tagged plainly. Best on anime, "
+            "manga, game and illustration art; for photos use vision_describe. Exact Danbooru vocabulary, so "
+            "it is the tool for prompt tags, dataset tags and 'who is this character'."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "image": {"type": "string", "description": _IMAGE_DESC},
+                "images": {"type": "array", "items": {"type": "string"}, "description": "Several images."},
+                "general_threshold": {"type": "number", "default": 0.45, "minimum": 0.05, "maximum": 0.99},
+                "character_threshold": {"type": "number", "default": 0.5, "minimum": 0.05, "maximum": 0.99},
+            },
+        },
+    },
+    {
+        "name": "vision_search",
+        "description": (
+            "Reverse image search across free engines that do not filter adult content, in parallel: "
+            "SauceNAO (Pixiv/boorus/E-Hentai: artist, source, characters; needs the user's free key), IQDB "
+            "(Danbooru/Gelbooru/other boorus, with tags), ascii2d (Japanese illustration originals on Pixiv/X), "
+            "trace.moe (anime screenshot -> title, episode, timestamp), Yandex (pages with the image; real "
+            "photos, people, faces), E-Hentai (doujin/CG galleries holding the file), optionally Google Lens. "
+            "Use it to find the ARTIST, SOURCE post, original resolution, anime episode or person behind an "
+            "image. Sends the image to those sites. ~10-40 s."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "image": {"type": "string", "description": _IMAGE_DESC},
+                "engines": {"type": "string", "description": (
+                    "Comma list from saucenao, iqdb, ascii2d, tracemoe, yandex, ehentai, lens, or 'all'. "
+                    "Default: every engine except lens.")},
+            },
+            "required": ["image"],
         },
     },
     {
@@ -118,9 +165,31 @@ def call_tool(name: str, args: dict) -> dict:
     args = args or {}
     if name == "vision_describe":
         imgs = [str(x) for x in (args.get("images") or [])] or ([str(args["image"])] if args.get("image") else [])
+        if args.get("ground_tags") and imgs:
+            from .tagger import grounding_prompt
+            args = dict(args, prompt=grounding_prompt(imgs, str(args.get("prompt") or "")))
+        if args.get("accurate"):
+            from . import accurate
+            r = accurate.describe(imgs, str(args.get("prompt") or ""), str(args.get("mode") or "describe"),
+                                  int(args.get("max_tokens") or 1024))
+            return _text(_prefix(r) + f"[hermes-vision: answered by {r['model']}]\n" + r["text"])
         r = vision.describe(imgs, str(args.get("prompt") or ""), str(args.get("mode") or "describe"),
                             int(args.get("max_tokens") or 1024))
         return _text(_prefix(r) + r["text"])
+    if name == "vision_tags":
+        from .tagger import tag_images
+        imgs = [str(x) for x in (args.get("images") or [])] or ([str(args["image"])] if args.get("image") else [])
+        if not imgs:
+            return _text("no image given", True)
+        th = {}
+        if args.get("general_threshold") is not None:
+            th["general"] = float(args["general_threshold"])
+        if args.get("character_threshold") is not None:
+            th["character"] = float(args["character_threshold"])
+        return _text(tag_images(imgs, th)["text"])
+    if name == "vision_search":
+        from .websearch import reverse_search
+        return _text(reverse_search(str(args.get("image") or ""), args.get("engines") or None)["text"])
     if name == "vision_verify":
         r = vision.verify(str(args.get("image") or ""), str(args.get("claim") or ""))
         return _text(_prefix(r) + r["text"])
@@ -138,7 +207,13 @@ def call_tool(name: str, args: dict) -> dict:
         if action == "start":
             return _text(start_server(load_record()))
         if action == "stop":
-            return _text(stop_server(load_record()))
+            from .server import sibling
+            rec = load_record()
+            notes = [stop_server(rec)]
+            other = sibling(rec)
+            if other:
+                notes.append(f"accurate model: {stop_server(other)}")
+            return _text("; ".join(notes))
         return _text(f"unknown action {action!r} (start|stop)", True)
     raise KeyError(name)
 
@@ -164,8 +239,11 @@ def handle(req: dict) -> dict | None:
                                  "judgement your own (stronger) vision comes first. A vision specialist, not a "
                                  "technical advisor: never consult it on code, architecture or technical decisions; "
                                  "do consult it for content planning tied to an image (pose, caption, scene or "
-                                 "character detail). Call vision_lens to NAME an image (what/who/where it is, "
-                                 "its source pages) through Google Lens - it sends the image to Google."),
+                                 "character detail). Call vision_tags for anime/illustration art (Danbooru tags, "
+                                 "rating, character names; local), vision_search to find an image's artist, source "
+                                 "post, anime episode or the person in it (SauceNAO, IQDB, ascii2d, trace.moe, "
+                                 "Yandex, E-Hentai), and vision_lens to NAME a landmark, product, artwork or place "
+                                 "through Google Lens. vision_search and vision_lens send the image to those sites."),
             }
         elif method == "ping":
             result = {}

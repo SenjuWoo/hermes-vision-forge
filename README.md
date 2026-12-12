@@ -41,10 +41,26 @@ wiring is reversible with one `restore` command.
   and VRAM. Earlier, a softer abliterated 8B build declined direct adult text
   and was dropped.
 - **Every AI on the machine can use it.** `install` registers a stdio MCP
-  server (`vision_describe`, `vision_verify`, `vision_lens`,
-  `vision_status`, `vision_server`) and a routing skill with Claude Code,
-  Codex, Grok and Kimi. Anything else can call the `describe` / `verify` /
-  `lens` CLI.
+  server (`vision_describe`, `vision_tags`, `vision_search`,
+  `vision_verify`, `vision_lens`, `vision_status`, `vision_server`) and a
+  routing skill with Claude Code, Codex, Grok and Kimi. Anything else can
+  call the `describe` / `tags` / `search` / `verify` / `lens` CLI.
+- **Local booru taggers that name characters.** `vision_tags` / `tags` runs
+  WD EVA02 (2026 canary, Danbooru data to May 2026) and Kagami-24k offline
+  on the CPU: rating, recognised anime/game characters by name, and merged
+  Danbooru general tags, explicit content tagged plainly. A few seconds per
+  image, no GPU needed. `describe --ground-tags` feeds those tags and names
+  to the vision model first.
+- **Reverse image search that does not filter adult content.**
+  `vision_search` / `search` asks SauceNAO, IQDB, ascii2d, trace.moe,
+  Yandex and E-Hentai in parallel and merges the answers: the artist and
+  original Pixiv/X post, booru pages with their tags, the anime and episode
+  a screenshot comes from, pages carrying a photo, galleries holding the
+  file. All free; only SauceNAO needs a (free) account key, and it is
+  skipped until you add one.
+- **A bigger second opinion on demand.** `describe --accurate` swaps in
+  UNSEEN Gemma-4-26B-A4B NSFW on its own port for a hard image and swaps
+  the default model back after a few idle minutes.
 - **Web identification with Google Lens — free, no key.** The local model
   says what is *in* a picture; `vision_lens` / `lens` says what it *is*:
   the landmark, artwork and artist, product, character, species, place or
@@ -113,10 +129,11 @@ without downloading or changing anything.
 | OS | Windows 10/11 x64 |
 | Python | 3.10 or newer (found via the `py` launcher or `PATH`; stdlib only, no `pip install`) |
 | GPU | 8 GB+ VRAM, Vulkan-capable (16 GB recommended; tested on NVIDIA) |
-| Disk | ~11 GB free for the Q8_0 weights, projector and runtime (~21 GB to keep both models) |
+| Disk | ~11 GB free for the Q8_0 weights, projector and runtime (~21 GB to keep both models); +2 GB for the taggers (and ~1 GB temporarily while WD EVA02 is exported); +17.6 GB for the optional accurate model at Q4_K_M |
 | Network | First install only (model + runtime downloads) |
 | Hermes Agent | Optional — the MCP server and CLI work without it |
-| Browser | Edge (built into Windows), Chrome, Brave or Chromium — only for `lens` |
+| Browser | Edge (built into Windows), Chrome, Brave or Chromium — for `lens` and the ascii2d search engine |
+| Taggers | Python's `venv` + `pip` with internet once: onnxruntime, numpy, Pillow (private venv); torch-CPU + timm only during the one-off export |
 
 ## Use it from any AI
 
@@ -135,7 +152,9 @@ exactly what `register` added. MCP tools:
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `vision_describe` | `image` or `images` (path, URL or data URI), `mode` (`describe`, `caption`, `tags`, `ocr`), `prompt`, `max_tokens` | the model's answer |
+| `vision_describe` | `image` or `images` (path, URL or data URI), `mode` (`describe`, `caption`, `tags`, `ocr`), `prompt`, `max_tokens`, `ground_tags`, `accurate` | the model's answer |
+| `vision_tags` | `image` or `images`, `general_threshold` (0.45), `character_threshold` (0.5) | rating, characters, Danbooru tags (local) |
+| `vision_search` | `image`, `engines` (comma list or `all`) | per-engine matches: artist, source link, similarity, characters, episode |
 | `vision_verify` | `image`, `claim` | CORRECT / WRONG / OMITTED per detail |
 | `vision_lens` | `image`, `describe` (add the local description), `max_matches`, `hl` | Google Lens: AI overview, visual matches (site — title), web results |
 | `vision_status` | – | server, model, GPU |
@@ -150,6 +169,10 @@ python hermes_vision.py describe a.png b.png --mode tags   # booru-style tags, s
 python hermes_vision.py describe shot.png --mode ocr --json
 python hermes_vision.py verify photo.jpg "a woman in a red dress"
 python hermes_vision.py lens photo.jpg --describe          # what/who/where it is + local description
+python hermes_vision.py tags art.png                       # rating, characters, Danbooru tags (offline)
+python hermes_vision.py search art.png                     # artist / source / episode across six engines
+python hermes_vision.py describe art.png --ground-tags     # description grounded on the tagger's findings
+python hermes_vision.py describe hard.jpg --accurate       # second opinion from the 26B model
 ```
 
 `describe` exits 2 if the answer is still declined after its one direct
@@ -159,14 +182,19 @@ retry, so scripts can tell.
 
 | Command | What it does |
 |---|---|
-| `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--no-autostart] [--no-register] [--dry-run]` | Detect, download + verify, serve, wire Hermes, register AI clients, autostart, smoke-test |
+| `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--no-taggers] [--accurate [q4_k_m\|iq3_m]] [--no-autostart] [--no-register] [--dry-run]` | Detect, download + verify, serve, wire Hermes, register AI clients, autostart, taggers, smoke-test |
+| `install-taggers` | Add the local booru taggers to an existing install |
+| `install-accurate [--quant q4_k_m\|iq3_m]` | Download the accurate model (Q4_K_M on 16 GB cards, IQ3_M below) |
+| `tags IMAGE… [--general 0.45] [--character 0.5] [--json]` | Booru tags, rating and characters from the local taggers |
+| `search IMAGE [--engines …\|all] [--json]` | Reverse image search (SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai; `all` adds Lens) |
+| `saucenao-key [--clear]` | Store your free SauceNAO key (hidden prompt; `.runtime/keys.json`) |
 | `download [--model …] [--quant …]` | Only fetch/verify the model and runtime |
 | `set --model qwen35-9b\|qwen3vl-8b` | Switch the vision model (downloads + verifies it if missing; the other model's files stay, so switching back is instant) |
 | `start` / `stop` / `restart` | Hidden server start (adopts one already loading) / stop and free VRAM |
-| `set --port --ctx --image-min-tokens --image-max-tokens --idle-sleep --load-mode` | Change a setting; applied to the server and to Hermes |
+| `set --port --ctx --image-min-tokens --image-max-tokens --idle-sleep --load-mode --accurate-idle` | Change a setting; applied to the server and to Hermes |
 | `set --hermes-profiles all\|name,name` | Declare which Hermes profiles route vision to the local server; profiles not declared keep their provider's vision by design |
 | `test [--full] [--image FILE --expect word,word]` | Smoke test; `--full` adds the nude photograph probe |
-| `describe` / `verify` | Use the model from a shell (above) |
+| `describe [--ground-tags] [--accurate]` / `verify` | Use the model from a shell (above) |
 | `lens IMAGE [--describe] [--max-matches N] [--hl en] [--json]` | Identify the image with Google Lens (web; sends the image to Google) |
 | `mcp` | Run the stdio MCP server (what clients launch) |
 | `register` / `unregister [--apps claude,codex,grok,kimi]` | Add/remove the MCP server + skill |
@@ -188,7 +216,9 @@ swapping out a sibling server), `HERMES_VISION_PROFILES=default,code`
 next to this folder), `HERMES_VISION_BROWSER=<path to a Chromium .exe>`
 (the browser `lens` uses; default: Edge, then Chrome, Brave, Chromium),
 `HERMES_VISION_LENS_DUMP=<file>` (save the raw Lens page to diagnose a
-changed Google layout).
+changed Google layout), `HERMES_VISION_SAUCENAO_KEY=<key>` (SauceNAO key
+without storing it), `HERMES_VISION_NO_SWAP_BACK=1` (keep the accurate
+model loaded instead of swapping the default back).
 
 ## How it works
 
@@ -250,6 +280,48 @@ text and `HERMES_VISION_LENS_DUMP` captures the page for a fix. Google may
 decline to name private individuals in its overview; the visual matches
 and web results still come back.
 
+### Booru taggers (`tags` / `vision_tags`)
+
+Both taggers run on onnxruntime (CPU) in a private venv,
+`.runtime/tagger-venv`, so the forge itself keeps no dependencies. Each
+call starts one worker process that loads both models (~4 s) and tags every
+image given (~1–2 s each). WD EVA02 supplies the rating and character tags;
+for general tags the score is the mean over the models whose vocabulary
+holds the tag, kept at ≥ 0.45. On three Danbooru posts with their own tags
+as ground truth, the merged list reached 0.80–0.83 precision and 0.67–0.70
+recall on the explicit posts, and both WD EVA02 character tags and the
+rating were right on all three. Kagami-24k comes as ONNX from its pinned
+revision; WD EVA02's 2026 canary comes as PyTorch weights only, so install
+exports it to ONNX once (torch-CPU + timm in a throwaway venv, ~1 min),
+checks the export against PyTorch (max difference ~1e-5) and deletes the
+weights and that venv. Every download is pinned by revision, size and
+SHA-256.
+
+### Reverse image search (`search` / `vision_search`)
+
+All engines run in parallel and are merged into one answer; one engine
+failing (rate limit, layout change, outage) is reported and the others
+still answer. IQDB, trace.moe, Yandex and E-Hentai are plain HTTPS uploads.
+SauceNAO uses its JSON API with your key. ascii2d sits behind a Cloudflare
+check that turns headless browsers away, so it runs in the installed
+Edge/Chrome with its window parked off screen and its own profile
+(`.runtime/ascii2d/`), driven over the DevTools protocol (stdlib only),
+and returns both its colour and feature search. Each engine receives the
+image only when it is selected; nothing is cached.
+
+### Accurate model (`describe --accurate`)
+
+UNSEEN Gemma-4-26B-A4B NSFW (a 26B mixture-of-experts, 4B active) with its
+own projector, pinned like the default model. It runs on port 8082 with
+thinking off and a 560–1120 image-token budget. Both models do not fit a
+16 GB card together, so starting one stops the other (waiting for an
+answer in progress to finish first). After an accurate answer a detached
+watcher swaps the default model back once the accurate one has been idle
+for `accurate_idle_restore_seconds` (default 300; `set --accurate-idle`),
+so Hermes — which calls port 8080 directly — gets its vision back without
+anyone restarting it. On 16 GB the Q4_K_M quant (16.8 GB) keeps part of its
+experts in system RAM through llama.cpp's `--fit`.
+
 ### Image sizing
 
 Every image is resized on the server (aspect ratio kept) into a
@@ -273,7 +345,9 @@ Kept separate:
   the unittest suite (quant picker, pins, install-record contract, server
   arguments, netstat parsing incl. localized output, declined-answer matching,
   image loading, Hermes YAML reading, client-config editing, file lock,
-  CLI, the Google Lens page parser on a fixture page, and the MCP
+  CLI, the Google Lens page parser on a fixture page, the reverse-search
+  parsers (IQDB, SauceNAO, trace.moe, Yandex, E-Hentai, ascii2d), the
+  tagger merge, the accurate-model record and server arguments, and the MCP
   protocol over a real subprocess), an install
   `--dry-run`, and `doctor --json`. CodeQL analyses the Python and the
   workflows.
@@ -334,6 +408,31 @@ hard disk), v0.4.0, GPU otherwise idle:
   artist, medium and the Uffizi) and the exact Fortepan archive record of
   the 1906 studio nude, with matching source pages. Google's overview
   declines to identify private people and its layout can change.
+- **The 26B "accurate" model is a second opinion, not an upgrade.** A/B on
+  six probes (a 1906 studio photograph, *The Birth of Venus*, a portrait
+  photo, three Danbooru posts checked against their own tags), each model
+  alone on the card:
+
+  | | Qwen3.5-9B Q8_0 (default) | Gemma-4-26B-A4B Q4_K_M | Gemma-4-26B-A4B IQ3_M |
+  |---|---|---|---|
+  | Per image (warm) | 7–17 s | 15–25 s | 11–18 s |
+  | Generation | 57–70 tokens/s | ~31 tokens/s (part in system RAM) | ~53 tokens/s |
+  | Venus's hands | right | right | right |
+  | Two-figure explicit anime pose | closer (on her stomach) | wrong (on her back, invented an object) | wrong |
+
+  Grounding with the taggers (`--ground-tags`) put the right character
+  names in both models' answers and removed the invented object; which name
+  belongs to which figure was still guessed wrong by both. For anime art the
+  tagger output itself was the most reliable reading of pose and acts.
+- **Reverse search depends on outside sites.** In testing IQDB found the
+  Danbooru, Gelbooru and Yande.re posts of an explicit image at 92–95 %,
+  ascii2d found the Pixiv original and artist of an illustration, trace.moe
+  matched an anime frame at 99.6 % with episode and timestamp, and Yandex
+  listed the pages carrying the image. Google Lens on the same illustration
+  named the wrong artist. E-Hentai answered every search with an exact-file
+  lookup (its similarity scan reported off), so it finds galleries holding
+  that exact file only. SauceNAO was not exercised live (it needs a key);
+  its parser is unit-tested on its API response format.
 - **The first `hermes config set` round is slow** (Hermes' CLI takes
   7–18 s per call); later `install` / `configure` runs only read the
   configs and finish in seconds.

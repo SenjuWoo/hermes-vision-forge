@@ -36,3 +36,20 @@ and do not include secrets, tokens, or private data in any report.
 - **The MCP server reads only the images it is asked to describe** (local
   paths, http(s) URLs or data URIs up to 25 MB) and sends them to the local
   server; nothing leaves the machine except URL fetches the caller asked for.
+- **What leaves the machine.** `vision_describe`, `vision_verify` and
+  `vision_tags` run locally. `vision_lens` sends the image to Google, and
+  `vision_search` sends it to each selected engine (SauceNAO, IQDB, ascii2d,
+  trace.moe, Yandex, E-Hentai) and nowhere else; nothing is cached.
+- **The SauceNAO key** is read from `HERMES_VISION_SAUCENAO_KEY` or
+  `.runtime/keys.json` (git-ignored), entered through a hidden prompt, sent
+  only to saucenao.com and never printed or logged.
+- **Browser automation.** Lens and ascii2d run the installed Edge/Chrome
+  with their own profiles under `.runtime/`, separate from your browser
+  profile. ascii2d's run opens a DevTools port on a random loopback port for
+  the duration of one search, without `--remote-allow-origins`, so web pages
+  cannot attach to it.
+- **Tagger packages.** `install-taggers` creates private venvs under
+  `.runtime/` and installs pinned versions of onnxruntime, numpy and Pillow
+  (plus torch-CPU, timm, onnx and onnxscript for the one-off export, removed
+  afterwards) from PyPI and the official PyTorch index. The model files
+  themselves are size- and SHA-256-pinned like the vision model.

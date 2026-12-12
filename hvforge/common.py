@@ -107,14 +107,68 @@ MODELS: dict[str, ModelSpec] = {
 DEFAULT_MODEL = "qwen35-9b"
 LEGACY_MODEL = "qwen3vl-8b"  # what installs from before 0.4.0 (no "model" key) hold
 
+# The on-demand "accurate" model: a bigger second opinion for hard images,
+# run on its own port and swapped in for the default model (both do not fit
+# one 16 GB card). A 26B MoE with 4B active parameters. A/B on six probes
+# (2026-12-11, RTX 4080 SUPER): no clear accuracy lead over the 9B, which
+# matched or beat it on pose; Q4_K_M ~31 tok/s (part in system RAM), IQ3_M
+# ~53 tok/s, the 9B ~57-70 tok/s. Booru-tag grounding (ground_tags) did
+# more for accuracy: right character names, one hallucinated object gone.
+GEMMA_SAMPLING = ("--top-k", "64", "--top-p", "0.95")
+ACCURATE_MODELS: dict[str, ModelSpec] = {
+    "gemma4-26b": ModelSpec(
+        "gemma4-26b", "UNSEEN Gemma-4-26B-A4B NSFW",
+        "Jommarn/UNSEEN_Gemma_4_26B_NSFW-GGUF", "44ce2d32c9633e672d26b002ad08426cd7bf4dd4",
+        {"q4_k_m": Artifact("UNSEEN_Gemma_4_26B_NSFW_Q4_K_M.gguf", 16796017312,
+                            "730c1bbe22729c7069e502098103ba3c2d66d8dc4e2912f5a986c8c15d06dcce"),
+         "iq3_m": Artifact("UNSEEN_Gemma_4_26B_NSFW_IQ3_M.gguf", 12392565216,
+                           "b4992459a760c7e9c3a0db304b957a343cad245646b472d2df484bc2c482f455")},
+        Artifact("mmproj-gemma4-vision-q8_0.gguf", 806407968,
+                 "c661551978de8669f793b8fe82b9d85375418ca89061b870a68471cec96e7799"),
+        # sliding-window attention on most layers keeps the KV small
+        kv_kib_per_token=40,
+        # Thinking off (it otherwise eats the whole answer budget); a 1280
+        # micro-batch so one image (<=1120 tokens) encodes in a single pass.
+        server_extra=("--reasoning-budget", "0", "-ub", "1280", "-b", "2048") + GEMMA_SAMPLING),
+}
+ACCURATE_MODEL = "gemma4-26b"
+ACCURATE_QUANTS = ("q4_k_m", "iq3_m")
+ACCURATE_DEFAULTS = {"accurate_port": 8082, "accurate_image_min_tokens": 560, "accurate_image_max_tokens": 1120,
+                     "accurate_idle_restore_seconds": 300}
+ACCURATE_STATE_PATH = RUNTIME_DIR / "server-accurate.json"
+ACCURATE_LOG = LOGS_DIR / "llama-server-accurate.log"
+
 
 def model_spec(rec_or_key) -> ModelSpec:
     """The ModelSpec for an install record (or a model key). A record without a
     model key predates 0.4.0 and therefore holds the 8B."""
     key = rec_or_key if isinstance(rec_or_key, str) else (rec_or_key.get("model") or LEGACY_MODEL)
+    if key in ACCURATE_MODELS:
+        return ACCURATE_MODELS[key]
     if key not in MODELS:
         raise ValueError(f"unknown model {key!r}; choose one of {', '.join(MODELS)}")
     return MODELS[key]
+
+
+def pick_accurate_quant(vram_mib: int) -> str:
+    """Q4_K_M from 16 GB (llama.cpp --fit keeps ~1 GB of experts in system RAM;
+    measured ~31 tok/s), IQ3_M below (fully on 13+ GB cards)."""
+    return "q4_k_m" if vram_mib >= 15 * 1024 else "iq3_m"
+
+
+def accurate_record(rec: dict) -> dict:
+    """The main install record re-pointed at the accurate model's own server."""
+    quant = rec.get("accurate_quant")
+    if not quant:
+        raise RuntimeError("accurate model not installed — run: python hermes_vision.py install-accurate")
+    spec = ACCURATE_MODELS[ACCURATE_MODEL]
+    out = dict(rec)
+    out.update({"role": "accurate", "model": spec.key, "quant": quant, "main_gguf": spec.quants[quant].name,
+                "mmproj": spec.mmproj.name, "port": int(rec["accurate_port"]),
+                "image_min_tokens": int(rec["accurate_image_min_tokens"]),
+                "image_max_tokens": int(rec["accurate_image_max_tokens"])})
+    out["base_url"] = f"http://127.0.0.1:{out['port']}/v1"
+    return out
 
 
 # ---------------------------------------------------------------- runtime pin
@@ -287,6 +341,7 @@ def load_record() -> dict:
     `exists` tells callers whether an install actually happened."""
     raw = read_json(RECORD_PATH, None)
     rec = dict(DEFAULTS)
+    rec.update(ACCURATE_DEFAULTS)
     rec.update({"quant": None, "main_gguf": None, "mmproj": None, "model": None})
     if isinstance(raw, dict):
         rec.update({k: v for k, v in raw.items() if v is not None})
@@ -299,6 +354,8 @@ def load_record() -> dict:
 
 def save_record(rec: dict) -> None:
     from . import __version__
+    if rec.get("role") == "accurate":
+        raise AssertionError("refusing to save the accurate-model view as the install record")
     out = {k: v for k, v in rec.items() if k != "exists"}
     out["model_alias"] = MODEL_ALIAS
     out["base_url"] = f"http://127.0.0.1:{int(out['port'])}/v1"

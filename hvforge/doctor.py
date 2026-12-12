@@ -19,6 +19,20 @@ def _lens_browser() -> str | None:
     return find_browser()
 
 
+def _extras(rec: dict) -> dict:
+    """Taggers, accurate model and reverse-search setup (no network, no model load)."""
+    from . import accurate, tagger
+    from .websearch import saucenao_key
+    out = {"taggers": tagger.status(), "saucenao_key": bool(saucenao_key()),
+           "accurate": {"installed": accurate.available(rec), "quant": rec.get("accurate_quant"),
+                        "port": rec.get("accurate_port")}}
+    if out["accurate"]["installed"]:
+        from .common import accurate_record
+        from .server import health
+        out["accurate"]["state"] = health(int(accurate_record(rec)["port"]))
+    return out
+
+
 def status_dict(fast: bool = False) -> dict:
     rec = load_record()
     total, name = gpu_vram_mib()
@@ -44,6 +58,7 @@ def status_dict(fast: bool = False) -> dict:
         # the bundle doctor follows this declared set (null = every profile)
         "hermes_profiles": rec.get("hermes_profiles"),
         "lens": {"browser": _lens_browser()},
+        "extras": _extras(rec),
     }
     if not fast:
         out["runtime"]["build"] = runtime_build(exe) if exe else None
@@ -65,6 +80,11 @@ def print_status() -> int:
     st = s["settings"]
     print(f"Config  ctx {st['ctx_size']}, image tokens {st['image_min_tokens']}-{st['image_max_tokens']}, "
           f"KV {st['cache_type']}, idle sleep {st['sleep_idle_seconds']}s, load mode {st['load_mode'] or 'auto'}")
+    x = s["extras"]
+    acc = x["accurate"]
+    print(f"Taggers {'installed (WD EVA02 2026 + Kagami-24k)' if x['taggers']['installed'] else 'not installed'}")
+    print(f"Accurate {('Gemma-4-26B-A4B ' + str(acc['quant']) + ', ' + acc.get('state', 'down') + ' on :' + str(acc['port'])) if acc['installed'] else 'not installed (install-accurate)'}")
+    print(f"Search  SauceNAO key {'set' if x['saucenao_key'] else 'not set (saucenao-key)'}; IQDB, ascii2d, trace.moe, Yandex, E-Hentai need none")
     for h in s["hermes"]:
         mode = "" if h["image_input_mode"] == "auto" else f" image_input_mode={h['image_input_mode']}"
         state = ("wired" if h["wired"] else "NOT wired") if h.get("declared", True) else \
@@ -112,8 +132,20 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
         add("runtime", "ok" if build == LLAMA_BUILD else "fail", f"llama-server build {build} (pinned {LLAMA_BUILD})",
             "python hermes_vision.py download")
         info = server_info(rec)
-        add("server", "ok" if info["state"] == "ok" else "warn", f"{info['state']} at {base_url(rec)}",
+        x = _extras(rec)
+        swapped = info["state"] != "ok" and x["accurate"].get("state") in ("ok", "loading")
+        add("server", "ok" if info["state"] == "ok" or swapped else "warn",
+            f"{info['state']} at {base_url(rec)}" + (" (accurate model swapped in; the default comes back after "
+                                                      f"{rec.get('accurate_idle_restore_seconds')} s idle)" if swapped else ""),
             "python hermes_vision.py start (Hermes images fail while it is down)")
+        add("taggers", "ok" if x["taggers"]["installed"] else "warn",
+            "WD EVA02 2026 + Kagami-24k" if x["taggers"]["installed"] else "not installed (vision_tags / `tags` need them)",
+            "python hermes_vision.py install-taggers")
+        add("accurate model", "ok", (f"Gemma-4-26B-A4B {x['accurate']['quant']}" if x["accurate"]["installed"]
+                                     else "not installed (optional: describe --accurate)"))
+        add("saucenao key", "ok" if x["saucenao_key"] else "warn",
+            "set" if x["saucenao_key"] else "not set — SauceNAO is skipped in vision_search (others work)",
+            "free account at saucenao.com, then: python hermes_vision.py saucenao-key")
         if info["state"] == "ok" and info.get("model_path") and rec["main_gguf"] not in str(info["model_path"]):
             add("server model", "warn", f"serving {info['model_path']}", "python hermes_vision.py restart")
         if info["state"] == "ok":
@@ -157,7 +189,7 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
         add("hermes cli", "ok" if hx else "warn", hx or "not on PATH", "needed for configure/restore")
     lb = _lens_browser()
     add("lens browser", "ok" if lb else "warn", lb or "no Edge/Chrome/Brave/Chromium found",
-        "install Edge or Chrome, or set HERMES_VISION_BROWSER (only vision_lens / `lens` need it)")
+        "install Edge or Chrome, or set HERMES_VISION_BROWSER (vision_lens and the ascii2d engine need it)")
     for app, state in registration_report().items():
         if app == "skills":
             add("skill", "ok" if state != "none" else "warn", f"installed in: {state}", "python hermes_vision.py register")
