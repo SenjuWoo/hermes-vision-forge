@@ -165,32 +165,134 @@ def merge(raw: dict, wd_vocab: set, kg_vocab: set, thresholds: dict | None = Non
             "tags": [{"name": n, "score": s} for n, s in merged]}
 
 
-def tag_images(images: list[str], thresholds: dict | None = None, timeout: float = 600) -> dict:
-    from .vision import load_image
-    if not installed():
-        raise RuntimeError("taggers not installed — run: python hermes_vision.py install-taggers")
-    loaded = [load_image(s) for s in images]
-    req = {"models": {"wd": {"onnx": str(WD_ONNX), "tags": str(WD_DIR / "selected_tags.csv")},
-                      "kagami": {"onnx": str(KG_DIR / "model_prob.onnx"), "tags": str(KG_DIR / "selected_tags.csv")}},
-           "images": [u.partition(",")[2] for u, _ in loaded]}
+class _Worker:
+    """The tagger worker kept running with both models loaded, for long-lived
+    callers (the MCP server). Exits after IDLE_S idle seconds to give back
+    its ~2 GB of RAM; the next call starts it again (~4 s)."""
+    IDLE_S = 900
+
+    def __init__(self):
+        import threading
+        self.proc = None
+        self.lock = threading.Lock()
+        self.last = 0.0
+        self.reaper = None
+
+    def _start(self):
+        import subprocess
+        kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
+        self.proc = subprocess.Popen([str(venv_python(VENV)), str(WORKER), "--serve"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **kw)
+        if self.reaper is None:
+            import threading
+            self.reaper = threading.Thread(target=self._reap, daemon=True)
+            self.reaper.start()
+
+    def _reap(self):
+        while True:
+            time.sleep(30)
+            with self.lock:
+                if self.proc and self.proc.poll() is None and time.time() - self.last > self.IDLE_S:
+                    self.close()
+
+    def close(self):
+        if self.proc:
+            try:
+                self.proc.stdin.close()
+                self.proc.wait(10)
+            except Exception:
+                self.proc.kill()
+            self.proc = None
+
+    def ask(self, req: dict) -> dict:
+        with self.lock:
+            self.last = time.time()
+            for attempt in (1, 2):
+                if not self.proc or self.proc.poll() is not None:
+                    self._start()
+                try:
+                    self.proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+                    self.proc.stdin.flush()
+                    line = self.proc.stdout.readline()
+                    if not line:
+                        raise OSError("tagger worker exited")
+                    out = json.loads(line.decode("utf-8"))
+                    if out.get("error"):
+                        raise RuntimeError(f"tagger failed: {out['error']}")
+                    self.last = time.time()
+                    return out
+                except (OSError, ValueError):
+                    self.close()
+                    if attempt == 2:
+                        raise
+        raise RuntimeError("unreachable")
+
+
+KEEP_ALIVE = False  # set by long-lived callers (mcp.serve)
+_WORKER: _Worker | None = None
+
+
+def _run_worker(req: dict, timeout: float) -> dict:
+    global _WORKER
+    if KEEP_ALIVE:
+        if _WORKER is None:
+            _WORKER = _Worker()
+        return _WORKER.ask(req)
     import subprocess
-    t0 = time.time()
     kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
     p = subprocess.run([str(venv_python(VENV)), str(WORKER)], input=json.dumps(req).encode("utf-8"),
                        capture_output=True, timeout=timeout, **kw)
     if p.returncode:
         raise RuntimeError(f"tagger failed: {p.stderr.decode('utf-8', 'replace')[-1500:]}")
-    out = json.loads(p.stdout.decode("utf-8"))
-    wd_vocab = set(_vocab(WD_DIR / "selected_tags.csv"))
-    kg_vocab = set(_vocab(KG_DIR / "selected_tags.csv"))
+    return json.loads(p.stdout.decode("utf-8"))
+
+
+_VOCAB: dict = {}
+
+
+def _vocabs() -> tuple[set, set]:
+    if not _VOCAB:
+        _VOCAB["wd"] = set(_vocab(WD_DIR / "selected_tags.csv"))
+        _VOCAB["kg"] = set(_vocab(KG_DIR / "selected_tags.csv"))
+    return _VOCAB["wd"], _VOCAB["kg"]
+
+
+def tag_images(images: list[str], thresholds: dict | None = None, timeout: float = 600,
+               fresh: bool = False) -> dict:
+    from . import cache
+    from .vision import load_image
+    if not installed():
+        raise RuntimeError("taggers not installed — run: python hermes_vision.py install-taggers")
+    loaded = [load_image(s) for s in images]
+    t0 = time.time()
+    # raw scores are cached per image (thresholds apply afterwards, so any
+    # threshold reuses the same entry); the key names both model pins
+    ckey = {"wd": WD_REV, "kagami": KG_REV}
+    digests = [cache.image_digest(u) for u, _ in loaded]
+    raws = [None if fresh else cache.get("tags", d, ckey) for d in digests]
+    todo = [i for i, r in enumerate(raws) if r is None]
+    worker_seconds = None
+    if todo:
+        req = {"models": {"wd": {"onnx": str(WD_ONNX), "tags": str(WD_DIR / "selected_tags.csv")},
+                          "kagami": {"onnx": str(KG_DIR / "model_prob.onnx"),
+                                     "tags": str(KG_DIR / "selected_tags.csv")}},
+               "images": [loaded[i][0].partition(",")[2] for i in todo]}
+        out = _run_worker(req, timeout)
+        worker_seconds = out.get("seconds")
+        for i, raw in zip(todo, out["results"]):
+            raws[i] = raw
+            cache.put("tags", digests[i], ckey, raw)
+    wd_vocab, kg_vocab = _vocabs()
     results = []
-    for (_, label), raw in zip(loaded, out["results"]):
+    for (_, label), raw in zip(loaded, raws):
+        raw = {k: v for k, v in raw.items() if k in ("wd", "kagami")}
         m = merge(raw, wd_vocab, kg_vocab, thresholds)
         m["image"] = label
         results.append(m)
-    r = {"results": results, "seconds": round(time.time() - t0, 1), "worker_seconds": out.get("seconds")}
+    r = {"results": results, "seconds": round(time.time() - t0, 1), "worker_seconds": worker_seconds,
+         "cached": len(images) - len(todo)}
     r["text"] = format_tags(r)
-    log(f"tags: {len(results)} image(s) in {r['seconds']} s")
+    log(f"tags: {len(results)} image(s) in {r['seconds']} s ({r['cached']} cached)")
     return r
 
 

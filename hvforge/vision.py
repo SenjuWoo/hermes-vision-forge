@@ -91,6 +91,9 @@ def load_image(src: str) -> tuple[str, str]:
     src = (src or "").strip().strip('"')
     if not src:
         raise ValueError("no image given")
+    from .inputs import is_special, resolve
+    if is_special(src):
+        src = resolve(src)
     if src.startswith("data:image/"):
         return src, "data-uri"
     if re.match(r"^https?://", src, re.I):

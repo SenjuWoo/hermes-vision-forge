@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.7.0 — 2026-12-11
+
+AI-first: fewer calls, shorter answers, faster repeats.
+
+**New**
+- **`vision_identify` / `identify`: one call answers "what is this image".**
+  The taggers, the reverse search (SauceNAO, IQDB, ascii2d, trace.moe,
+  Yandex, Google Lens) and a local caption run in parallel and come back
+  as one short verdict: characters, rating, best sources with a
+  confidence (`high` / `medium`), the Lens summary, the caption and the
+  tags. About 20 s on an explicit anime image in testing, instant when
+  asked again. `web: false` / `--local` keeps the image on the machine.
+  The caption is grounded on the tags only when a character is
+  recognised (anime/illustration art), because on paintings and photos
+  tag words leaked into the caption.
+- **Answer cache keyed by image content.** Every tool remembers its answer
+  under the image's SHA-256 plus every setting that changes it (model,
+  mode, prompt, thresholds, engine). Search results expire after 3 days.
+  `fresh` / `--fresh` bypasses, `cache [--clear]` shows or empties it,
+  `HERMES_VISION_NO_CACHE=1` turns it off.
+- **Taggers stay loaded in the MCP server.** The first tag call loads both
+  models; later calls take ~2 s instead of ~10–15 s. The worker exits
+  after 15 idle minutes to free its ~2 GB of RAM.
+- **`vision_batch` / `batch`: tag and caption a folder** into JSONL,
+  optionally writing LoRA-style `.txt` captions (with a trigger word)
+  next to each image. It resumes: images already in the output are
+  skipped, and `limit` keeps each MCP call short.
+- **`clipboard` and `screen` as images.** Any image argument accepts the
+  image on the Windows clipboard (or an image file copied in Explorer) or
+  a screenshot of all monitors.
+- **Compact replies by default.** `vision_search` now leads with BEST
+  MATCHES and shows at most 3 deduplicated hits per engine, with one line
+  for engines that found nothing (about 1.1k characters instead of 5k on
+  a test image); `detail: full` / `--full` gives everything. Every tool
+  takes `format: json` for the full structured result, also sent as MCP
+  `structuredContent`.
+- MCP tools carry titles and annotations (read-only, open-world).
+  `vision_status` and `vision_server` merged into
+  `vision_server action=status|start|stop`; Google Lens is an engine of
+  `vision_search` (`engines: lens`). The old names still answer.
+- `tags --top N`, `search --full`, `--fresh` and `--json` on every
+  image command.
+
+**Fixed**
+- IQDB results no longer show "Best match" as their title.
+- A Google AI overview that declines an explicit image is replaced by a
+  note, and Lens's visual-match titles (which often name the artist) are
+  shown instead.
+
 ## 0.6.1 — 2026-12-11
 
 - The SauceNAO key in `.runtime/keys.json` is now encrypted with Windows

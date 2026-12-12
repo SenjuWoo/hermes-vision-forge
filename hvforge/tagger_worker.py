@@ -1,6 +1,7 @@
 """Booru tagger worker: runs inside the tagger venv (numpy, Pillow, onnxruntime).
 
-Reads one JSON request on stdin, writes one JSON answer on stdout:
+Reads one JSON request on stdin, writes one JSON answer on stdout (or, with
+--serve, one request/answer per line with the models kept loaded):
   in : {"models": {"wd": {"onnx": path, "tags": path}, "kagami": {...}},
         "images": [base64 bytes, ...]}
   out: {"results": [{"wd": [[name, category, prob], ...], "kagami": [...]}, ...],
@@ -51,20 +52,30 @@ def load_tags(path: str) -> list:
         return [(r["name"], int(r.get("category") or 0)) for r in csv.DictReader(fh)]
 
 
-def main() -> int:
-    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+_SESSIONS: dict = {}
+
+
+def _sessions(models: dict, providers_wanted) -> tuple[dict, dict, list]:
+    """Load (or reuse) one session per model; keyed on the model path."""
     import onnxruntime as ort
-    so = ort.SessionOptions()
-    so.log_severity_level = 3
-    want = req.get("providers") or ["CPUExecutionProvider"]
     have = set(ort.get_available_providers())
-    providers = [p for p in want if p in have] or ["CPUExecutionProvider"]
-    sessions, timing = {}, {}
-    for key, m in req["models"].items():
-        t0 = time.time()
-        sess = ort.InferenceSession(m["onnx"], so, providers=providers)
-        sessions[key] = (sess, sess.get_inputs()[0].name, sess.get_outputs()[0].name, load_tags(m["tags"]))
-        timing[f"load_{key}"] = round(time.time() - t0, 2)
+    providers = [p for p in (providers_wanted or ["CPUExecutionProvider"]) if p in have] or ["CPUExecutionProvider"]
+    out, timing = {}, {}
+    for key, m in models.items():
+        sk = (m["onnx"], tuple(providers))
+        if sk not in _SESSIONS:
+            t0 = time.time()
+            so = ort.SessionOptions()
+            so.log_severity_level = 3
+            sess = ort.InferenceSession(m["onnx"], so, providers=providers)
+            _SESSIONS[sk] = (sess, sess.get_inputs()[0].name, sess.get_outputs()[0].name, load_tags(m["tags"]))
+            timing[f"load_{key}"] = round(time.time() - t0, 2)
+        out[key] = _SESSIONS[sk]
+    return out, timing, providers
+
+
+def answer(req: dict) -> dict:
+    sessions, timing, providers = _sessions(req["models"], req.get("providers"))
     results = []
     t0 = time.time()
     for b64 in req["images"]:
@@ -79,7 +90,24 @@ def main() -> int:
             one[key] = [[tags[i][0], tags[i][1], round(float(p[i]), 4)] for i in idx if i < len(tags)]
         results.append(one)
     timing["infer"] = round(time.time() - t0, 2)
-    sys.stdout.write(json.dumps({"results": results, "seconds": timing, "providers": providers}))
+    return {"results": results, "seconds": timing, "providers": providers}
+
+
+def main() -> int:
+    if "--serve" in sys.argv:
+        # one JSON request per stdin line, one JSON answer per stdout line;
+        # models stay loaded between requests (the MCP server keeps this alive)
+        for line in sys.stdin.buffer:
+            if not line.strip():
+                continue
+            try:
+                resp = answer(json.loads(line.decode("utf-8")))
+            except Exception as e:  # report, keep serving
+                resp = {"error": f"{type(e).__name__}: {e}"}
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+        return 0
+    sys.stdout.write(json.dumps(answer(json.loads(sys.stdin.buffer.read().decode("utf-8")))))
     return 0
 
 

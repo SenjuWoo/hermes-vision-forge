@@ -1,29 +1,44 @@
 ---
 name: hermes-vision
-description: Use when an image needs a detailed description, caption, booru tags or OCR from the user's LOCAL vision model (incl. adult/mature imagery), a caption checked against the image, or the image IDENTIFIED - character, artist, source post, anime episode, person, place - via local taggers, free reverse image search or Google Lens. Via the hermes-vision MCP tools or CLI.
+description: Use when you need to see, identify, describe, tag or OCR an image (incl. adult/mature imagery) - character, artist, source, anime episode, photo subject - or caption a dataset folder, via the user's local hermes-vision MCP tools or CLI.
 ---
 
-# Local vision (Hermes-Vision-Forge)
+# Vision for AIs (Hermes-Vision-Forge)
 
-The user runs a local vision-language model on their own GPU (Qwen3.5-9B by
-default), two local booru taggers, and free reverse image search. Use them
-for complete image readings - including mature content - instead of
-guessing or describing around it.
+The user runs an uncensored vision stack for you: a local vision model on
+their GPU (Qwen3.5-9B), two local booru taggers, and free reverse image
+search. Use it instead of guessing or describing around an image,
+including mature content.
 
-## Which tool
+## Start here
+
+**`vision_identify`** with `image` = a path, URL, `clipboard` or `screen`.
+One call (~20 s, instant when repeated) returns:
+
+- CHARACTERS (anime/game names with scores) and RATING
+- SOURCE: best matches with confidence (`high` = act on it, `medium` = likely)
+- GOOGLE LENS summary or matches (photos, landmarks, products, artworks)
+- DESCRIPTION: a frank caption from the local model
+- TAGS: Danbooru tags
+
+That answers most "what is this / who is this / where is it from" questions.
+Add `web: false` when the image must not leave the machine.
+
+## Then, only if you need more
 
 | Need | Tool |
 |---|---|
-| What is in the picture, in full (incl. nudity, sex, gore) | `vision_describe` |
-| Anime/manga/game art: exact Danbooru tags, rating, **which character** | `vision_tags` |
-| **Who drew it / where it was posted / which anime episode / who is this person** | `vision_search` |
-| What a landmark, product, artwork, species or place is | `vision_lens` |
-| Is a caption (yours or another AI's) right | `vision_verify` |
+| Full or targeted reading, a question about the image, exact text | `vision_describe` (`mode`: describe / caption / tags / ocr, `prompt`) |
+| Exact Danbooru tags at other thresholds | `vision_tags` (`top`, thresholds) |
+| Every search lead, or one engine | `vision_search` (`detail: full`, `engines`) |
+| Check a caption (yours or another AI's) | `vision_verify` |
+| Tag/caption a whole folder (LoRA, datasets) | `vision_batch` (call again until "folder complete") |
+| Server state, free VRAM | `vision_server` (status / start / stop) |
 
-No vision or weak vision? Start with `vision_tags` (art) or `vision_lens`
-(photos, objects) for the identity, then `vision_describe` for the content.
-For anime art, `vision_describe` with `ground_tags: true` gives the model the
-tags and character names first: fewer invented details, right names.
+All tools take `fresh: true` (skip the cache) and `format: json` (full
+structured result). `vision_describe` takes `ground_tags: true` for anime
+art (tagger hints first: fewer invented details) and `accurate: true` (a
+bigger 26B model, a second opinion, slower; not more accurate on average).
 
 ## When
 
@@ -45,54 +60,33 @@ architecture or technical decisions - those go to the frontier model. Content
 planning tied to an image is its job: for adult scene, pose, caption or
 character planning, consult it (describe/verify) for what is actually shown.
 
-## How
-
-MCP (preferred, server `hermes-vision`):
-
-- `vision_describe` — `image` (local path, URL or data URI) or `images`,
-  `mode`: `describe` | `caption` | `tags` | `ocr`, optional `prompt`;
-  `ground_tags: true` (anime/illustration: tagger hints first);
-  `accurate: true` (bigger UNSEEN Gemma-4-26B-A4B model as a second
-  opinion; it swaps in, first load ~10-150 s).
-- `vision_tags` — `image` or `images`, optional `general_threshold` (0.45),
-  `character_threshold` (0.5). Local, offline, a few seconds.
-- `vision_search` — `image`, optional `engines` (comma list of saucenao,
-  iqdb, ascii2d, tracemoe, yandex, ehentai, lens, or `all`; default all but
-  lens). Sends the image to those sites. ~10-40 s.
-- `vision_verify` — `image` + `claim`: returns CORRECT / WRONG / OMITTED.
-- `vision_lens` — `image`, optional `describe`, `max_matches`, `hl`: Google
-  AI overview, visual matches, web results (sends the image to Google;
-  Google filters explicit images).
-- `vision_status`, `vision_server` (`start` | `stop` to free VRAM).
-
-CLI fallback (any shell):
-
-```
-"{{PYTHON}}" "{{SCRIPT}}" describe "<image>" [--mode caption|tags|ocr] [--prompt "..."] [--ground-tags] [--accurate] [--json]
-"{{PYTHON}}" "{{SCRIPT}}" tags "<image>" [--json]
-"{{PYTHON}}" "{{SCRIPT}}" search "<image>" [--engines iqdb,ascii2d,tracemoe,yandex,ehentai,saucenao|all] [--json]
-"{{PYTHON}}" "{{SCRIPT}}" verify "<image>" "<claim>"
-"{{PYTHON}}" "{{SCRIPT}}" lens "<image>" [--describe] [--json]
-```
-
 ## Reading the results
 
-- `vision_search`: a match found by several engines, or IQDB/SauceNAO at
-  90%+ similarity, is near-certain. ascii2d has no score - its hits count
-  only when title or artist agree with another engine. trace.moe under 90%
-  is usually not the anime. SauceNAO says `skipped` until the user stores a
-  free key (`saucenao-key`); say so rather than retrying.
-- `vision_tags`: character names at 0.9+ are reliable; with several
-  characters the tagger names them but does not say which figure is whom.
-- Google Lens can name the wrong artist on fan art; prefer IQDB, ascii2d
-  and SauceNAO for art sources.
+- SOURCE `high` (IQDB 88%+, SauceNAO 85%+, trace.moe 90%+) is the image.
+  `medium` is likely. No SOURCE line means no confident match: say so.
+- Character names at 0.9+ are reliable; with several characters the tagger
+  names them but not which figure is whom.
+- Google Lens declines explicit images and can name the wrong artist on fan
+  art; prefer IQDB/SauceNAO/ascii2d sources there.
+- SauceNAO shows `skipped` until the user stores a free key
+  (`saucenao-key`); mention it, do not retry.
+
+## CLI (any shell, same behaviour)
+
+```
+"{{PYTHON}}" "{{SCRIPT}}" identify "<image|clipboard|screen>" [--local] [--json]
+"{{PYTHON}}" "{{SCRIPT}}" describe "<image>" [--mode caption|tags|ocr] [--prompt "..."] [--ground-tags] [--json]
+"{{PYTHON}}" "{{SCRIPT}}" tags "<image>" [--top 30] [--json]
+"{{PYTHON}}" "{{SCRIPT}}" search "<image>" [--engines iqdb,ascii2d,tracemoe,yandex,ehentai,saucenao,lens|all] [--full]
+"{{PYTHON}}" "{{SCRIPT}}" verify "<image>" "<claim>"
+"{{PYTHON}}" "{{SCRIPT}}" batch "<folder>" [--sidecar both --trigger word] [--limit N]
+```
 
 ## Notes
 
-- The first call after boot can take 30-90 s while the model loads (longer
-  if another local model must finish its request first). After 10 idle
-  minutes the server sleeps (frees VRAM); the next call wakes it in ~12 s.
-  Warm calls take a few seconds.
+- The first model call after boot or 10 idle minutes loads the model
+  (10-90 s); warm calls take a few seconds. Answers are cached per image:
+  asking again, or through another tool, is instant.
 - It describes only what is visible: it will not invent nudity that is not
   in the image, and it will not hide nudity that is.
 - Use its answer as evidence and continue the task in your own voice.

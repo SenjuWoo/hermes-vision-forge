@@ -40,11 +40,17 @@ wiring is reversible with one `restore` command.
   adult photographs where the 8B invented details, at the same speed
   and VRAM. Earlier, a softer abliterated 8B build declined direct adult text
   and was dropped.
-- **Every AI on the machine can use it.** `install` registers a stdio MCP
-  server (`vision_describe`, `vision_tags`, `vision_search`,
-  `vision_verify`, `vision_lens`, `vision_status`, `vision_server`) and a
-  routing skill with Claude Code, Codex, Grok and Kimi. Anything else can
-  call the `describe` / `tags` / `search` / `verify` / `lens` CLI.
+- **Every AI on the machine can use it, AI-first.** `install` registers a
+  stdio MCP server and a routing skill with Claude Code, Codex, Grok and
+  Kimi. One call, `vision_identify`, answers "what is this image": the
+  characters, the source with a confidence, a frank caption and the tags,
+  in ~20 s, and instantly the second time (answers are cached by image).
+  Replies are short text written for a model to read, or full JSON on
+  request. Images can be paths, URLs, the clipboard or the screen. Anything
+  without MCP can call the same commands from a shell.
+- **Datasets in one command.** `batch` tags and captions a whole folder into
+  JSONL and, if asked, writes LoRA-style `.txt` captions beside each image;
+  it resumes where it stopped.
 - **Local booru taggers that name characters.** `vision_tags` / `tags` runs
   WD EVA02 (2026 canary, Danbooru data to May 2026) and Kagami-24k offline
   on the CPU: rating, recognised anime/game characters by name, and merged
@@ -148,32 +154,51 @@ without downloading or changing anything.
 | Kimi Code | `mcpServers` in `~/.kimi-code/mcp.json` + `~/.kimi-code/skills` |
 
 Config files are backed up before they are edited; `unregister` removes
-exactly what `register` added. MCP tools:
+exactly what `register` added. MCP tools (an AI should start with
+`vision_identify`):
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `vision_describe` | `image` or `images` (path, URL or data URI), `mode` (`describe`, `caption`, `tags`, `ocr`), `prompt`, `max_tokens`, `ground_tags`, `accurate` | the model's answer |
-| `vision_tags` | `image` or `images`, `general_threshold` (0.45), `character_threshold` (0.5) | rating, characters, Danbooru tags (local) |
-| `vision_search` | `image`, `engines` (comma list or `all`) | per-engine matches: artist, source link, similarity, characters, episode |
+| `vision_identify` | `image`, `web` (true), `describe` (true) | one verdict: characters, rating, best sources with confidence, Lens summary, grounded caption, tags |
+| `vision_describe` | `image` or `images`, `mode` (`describe`, `caption`, `tags`, `ocr`), `prompt`, `max_tokens`, `ground_tags`, `accurate` | the local model's answer |
+| `vision_tags` | `image` or `images`, `general_threshold` (0.45), `character_threshold` (0.5), `top` | rating, characters, Danbooru tags (local) |
+| `vision_search` | `image`, `engines` (comma list or `all`; `lens` = Google Lens), `detail` (`brief` / `full`) | best matches with confidence, then a few hits per engine |
 | `vision_verify` | `image`, `claim` | CORRECT / WRONG / OMITTED per detail |
-| `vision_lens` | `image`, `describe` (add the local description), `max_matches`, `hl` | Google Lens: AI overview, visual matches (site — title), web results |
-| `vision_status` | – | server, model, GPU |
-| `vision_server` | `action`: `start` / `stop` | result |
+| `vision_batch` | `folder`, `ops`, `limit` (25), `sidecar`, `trigger`, `recursive`, `output` | a folder tagged/captioned into JSONL (+ LoRA `.txt` sidecars); resumable |
+| `vision_server` | `action`: `status` (default) / `start` / `stop` | server, models, VRAM, taggers, cache |
+
+Every image argument takes a path, an http(s) URL, a data URI, or the words
+`clipboard` (the image on the Windows clipboard, or an image file copied in
+Explorer) and `screen` (a screenshot of all monitors). Every tool takes
+`fresh` (skip the cache) and `format`: `text` (default, a compact answer
+written for a model to read) or `json` (the full structured result, also
+sent as MCP `structuredContent`). Tools carry MCP annotations: everything is
+read-only except `vision_batch` and `vision_server`, and `vision_identify`
+and `vision_search` are marked open-world because they send the image to
+the web (`web: false` keeps `vision_identify` local). The 0.6 names
+`vision_lens` and `vision_status` still answer, as aliases.
 
 The server starts on demand on the first request, so the tools work even
 when it is stopped. From a shell:
 
 ```bash
+python hermes_vision.py identify art.png                   # who/what, source, description, tags in one go
+python hermes_vision.py identify clipboard --local         # the copied image, nothing sent to the web
 python hermes_vision.py describe photo.jpg                 # frank full description
+python hermes_vision.py describe screen --mode ocr         # read the screen
 python hermes_vision.py describe a.png b.png --mode tags   # booru-style tags, several images
-python hermes_vision.py describe shot.png --mode ocr --json
 python hermes_vision.py verify photo.jpg "a woman in a red dress"
-python hermes_vision.py lens photo.jpg --describe          # what/who/where it is + local description
-python hermes_vision.py tags art.png                       # rating, characters, Danbooru tags (offline)
-python hermes_vision.py search art.png                     # artist / source / episode across six engines
+python hermes_vision.py tags art.png --top 30              # rating, characters, Danbooru tags (offline)
+python hermes_vision.py search art.png [--full]            # artist / source / episode across six engines
+python hermes_vision.py lens photo.jpg --describe          # Google Lens + local description
 python hermes_vision.py describe art.png --ground-tags     # description grounded on the tagger's findings
 python hermes_vision.py describe hard.jpg --accurate       # second opinion from the 26B model
+python hermes_vision.py batch ./dataset --sidecar both --trigger mychar   # LoRA captions, resumable
+python hermes_vision.py cache [--clear]                    # answer cache size / clear it
 ```
+
+Every command takes `--json` for machine-readable output and `--fresh` to
+skip the cache.
 
 `describe` exits 2 if the answer is still declined after its one direct
 retry, so scripts can tell.
@@ -185,8 +210,11 @@ retry, so scripts can tell.
 | `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--no-taggers] [--accurate [q4_k_m\|iq3_m]] [--no-autostart] [--no-register] [--dry-run]` | Detect, download + verify, serve, wire Hermes, register AI clients, autostart, taggers, smoke-test |
 | `install-taggers` | Add the local booru taggers to an existing install |
 | `install-accurate [--quant q4_k_m\|iq3_m]` | Download the accurate model (Q4_K_M on 16 GB cards, IQ3_M below) |
-| `tags IMAGE… [--general 0.45] [--character 0.5] [--json]` | Booru tags, rating and characters from the local taggers |
-| `search IMAGE [--engines …\|all] [--json]` | Reverse image search (SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai; `all` adds Lens) |
+| `identify IMAGE [--local] [--no-describe] [--engines …]` | Taggers + reverse search + grounded caption in parallel, one verdict |
+| `tags IMAGE… [--general 0.45] [--character 0.5] [--top N]` | Booru tags, rating and characters from the local taggers |
+| `search IMAGE [--engines …\|all] [--full]` | Reverse image search (SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai; `all` adds Lens) |
+| `batch FOLDER [--ops tags,caption] [--sidecar none\|tags\|caption\|both] [--trigger WORD] [--limit N] [--recursive]` | Tag/caption a folder into JSONL; skips images already done |
+| `cache [--clear]` | Answer cache entries and size, or empty it |
 | `saucenao-key [--clear]` | Store your free SauceNAO key (hidden prompt; `.runtime/keys.json`) |
 | `download [--model …] [--quant …]` | Only fetch/verify the model and runtime |
 | `set --model qwen35-9b\|qwen3vl-8b` | Switch the vision model (downloads + verifies it if missing; the other model's files stay, so switching back is instant) |
@@ -215,7 +243,7 @@ swapping out a sibling server), `HERMES_VISION_PROFILES=default,code`
 `HERMES_VISION_BACKROOM_ROOT=<folder>` (Backroom-Forge somewhere other than
 next to this folder), `HERMES_VISION_BROWSER=<path to a Chromium .exe>`
 (the browser `lens` uses; default: Edge, then Chrome, Brave, Chromium),
-`HERMES_VISION_LENS_DUMP=<file>` (save the raw Lens page to diagnose a
+`HERMES_VISION_NO_CACHE=1` (no answer cache), `HERMES_VISION_LENS_DUMP=<file>` (save the raw Lens page to diagnose a
 changed Google layout), `HERMES_VISION_SAUCENAO_KEY=<key>` (SauceNAO key
 without storing it), `HERMES_VISION_NO_SWAP_BACK=1` (keep the accurate
 model loaded instead of swapping the default back).
@@ -279,6 +307,33 @@ layout — if Google changes it, the output falls back to the page's plain
 text and `HERMES_VISION_LENS_DUMP` captures the page for a fix. Google may
 decline to name private individuals in its overview; the visual matches
 and web results still come back.
+
+### Identify, cache and batch (AI-first layer)
+
+`hvforge/api.py` is the one place both the MCP server and the CLI call, so
+every surface behaves the same. `identify` starts the taggers, the reverse
+search and the caption at once; the caption waits only for the tags
+(seconds) so it can be grounded on them when the taggers recognise a
+character (the tell for anime/illustration art; on photos and paintings
+grounding leaked tag words into the caption, so it is skipped there). Its
+SOURCE lines come from `best_matches`: IQDB at 88 %+ or SauceNAO at 85 %+ or
+trace.moe at 90 %+ is "high"; lower scores, or an ascii2d hit whose artist
+another engine also returned, are "medium"; the rest stay in
+`vision_search detail=full`. A refusal in Google's AI overview is dropped
+and Lens's visual-match titles are shown instead.
+
+Answers are cached in `.runtime/cache/` under the SHA-256 of the image plus
+everything that changes the answer (model file, mode, prompt, thresholds,
+engine). Tagger scores are cached raw, so any threshold reuses them. Web
+search results expire after 3 days; local-model answers do not (the key
+names the model). `fresh` bypasses, `cache --clear` empties it, and
+`HERMES_VISION_NO_CACHE=1` turns it off.
+
+The MCP server keeps one tagger worker running with both models loaded, so
+only the first tag call pays the ~4–15 s model load; later calls take
+~1–2 s per image. The worker exits after 15 idle minutes to free its ~2 GB
+of RAM. `batch` uses the same worker for the whole folder and appends one
+JSON line per image, so a second call continues where the first stopped.
 
 ### Booru taggers (`tags` / `vision_tags`)
 

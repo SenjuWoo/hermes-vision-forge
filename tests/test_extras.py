@@ -133,9 +133,104 @@ class Parsers(unittest.TestCase):
                "engines": {"iqdb": {"error": "HTTP 503"}, "saucenao": {"skipped": "no key"},
                            "tracemoe": {"results": [], "note": "n"}}}
         text = websearch.format_search(out)
-        self.assertIn("error: HTTP 503", text)
-        self.assertIn("skipped: no key", text)
-        self.assertIn("no match (n)", text)
+        self.assertIn("iqdb: error (HTTP 503)", text)
+        self.assertIn("saucenao: skipped (no key)", text)
+        self.assertIn("tracemoe: no match (n)", text)
+        brief = websearch.format_search(out, brief=True)
+        self.assertIn("No confident match", brief)
+        self.assertIn("saucenao: skipped", brief)
+
+    def test_best_matches(self):
+        out = {"engines": {
+            "iqdb": {"results": [{"url": "https://danbooru.donmai.us/posts/1", "similarity": 96.0, "site": "Danbooru"},
+                                 {"url": "https://x/2", "similarity": 60.0}]},
+            "saucenao": {"results": [{"url": "https://pixiv.net/artworks/9", "similarity": 75.0, "artist": "weizhi"}]},
+            "ascii2d": {"results": [{"url": "https://pixiv.net/artworks/9b", "artist": "weizhi"},
+                                    {"url": "https://x/3", "artist": "nobody"}]},
+            "tracemoe": {"results": [{"url": "https://anilist.co/anime/1", "similarity": 86.0}]},
+            "yandex": {"results": [{"url": "https://y/1"}]}}}
+        b = websearch.best_matches(out)
+        self.assertEqual([x["url"] for x in b], ["https://danbooru.donmai.us/posts/1", "https://anilist.co/anime/1",
+                                                 "https://pixiv.net/artworks/9", "https://pixiv.net/artworks/9b"])
+        self.assertEqual([x["confidence"] for x in b], ["high", "medium", "medium", "medium"])
+
+
+class CacheAndApi(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from hvforge import cache
+        self.td = tempfile.TemporaryDirectory()
+        self.old = cache.CACHE_DIR
+        cache.CACHE_DIR = Path(self.td.name)
+        os.environ.pop("HERMES_VISION_NO_CACHE", None)
+
+    def tearDown(self):
+        from hvforge import cache
+        cache.CACHE_DIR = self.old
+        self.td.cleanup()
+
+    def test_cache_roundtrip_ttl(self):
+        from hvforge import cache
+        d = cache.image_digest("data:image/png;base64,AAAA")
+        self.assertIsNone(cache.get("tags", d, {"m": 1}))
+        cache.put("tags", d, {"m": 1}, {"x": 1})
+        self.assertEqual(cache.get("tags", d, {"m": 1}), {"x": 1, "cached": True})
+        self.assertIsNone(cache.get("tags", d, {"m": 2}))
+        cache.put("search", d, {}, {"y": 1})
+        f = next(Path(self.td.name, "search").glob("*.json"))
+        import json
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        doc["_t"] -= 4 * 86400
+        f.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertIsNone(cache.get("search", d, {}))
+        self.assertEqual(cache.clear(), 2)
+
+    def test_batch_resume_and_sidecar(self):
+        import json
+        import tempfile
+        from unittest import mock
+        from hvforge import api
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("a.png", "b.jpg", "c.webp", "notes.txt"):
+                Path(d, n).write_bytes(b"x")
+            fake_tags = lambda imgs, fresh=False: {"results": [{"rating": "general", "characters": [{"name": "miku"}],
+                                                                "tags": [{"name": "1girl"}, {"name": "aqua_hair"}]}]}
+            fake_desc = lambda imgs, mode, ground_tags=False, fresh=False: {"answer": f"cap of {Path(imgs[0]).name}"}
+            with mock.patch.object(api, "tags", fake_tags), mock.patch.object(api, "describe", fake_desc):
+                r1 = api.batch(d, limit=2, sidecar="both", trigger="tw")
+                self.assertEqual((r1["processed"], r1["remaining"], r1["total"]), (2, 1, 3))
+                r2 = api.batch(d, limit=2, sidecar="both", trigger="tw")
+                self.assertEqual((r2["processed"], r2["remaining"]), (1, 0))
+                self.assertIn("folder complete", r2["text"])
+            rows = [json.loads(x) for x in Path(d, "hermes-vision.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(sorted(r["file"] for r in rows), ["a.png", "b.jpg", "c.webp"])
+            self.assertEqual(Path(d, "a.txt").read_text(encoding="utf-8"), "tw\nmiku, 1girl, aqua hair\ncap of a.png")
+
+    def test_mcp_legacy_and_format(self):
+        from unittest import mock
+        from hvforge import mcp
+        fake = {"text": "short", "answer": "long", "images": ["a"]}
+        with mock.patch("hvforge.api.describe", lambda *a, **k: fake):
+            r = mcp.call_tool("vision_describe", {"image": "a", "format": "json"})
+            self.assertEqual(r["structuredContent"], {"answer": "long", "images": ["a"]})
+            r = mcp.call_tool("vision_describe", {"image": "a"})
+            self.assertEqual(r["content"][0]["text"], "short")
+            self.assertNotIn("structuredContent", r)
+        resp = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "vision_server", "arguments": {"action": "bogus"}}})
+        self.assertTrue(resp["result"]["isError"])
+        self.assertIn("vision_lens", mcp.LEGACY)
+
+    def test_identify_format(self):
+        from hvforge import api
+        o = {"image": "x/miku.png", "seconds": 3.2, "characters": [{"name": "hatsune_miku", "score": 0.99}],
+             "rating": "general", "best": [{"confidence": "high", "engine": "iqdb", "similarity": 96.0,
+                                            "url": "https://d/1", "title": "t"}],
+             "description": "a girl", "tags": ["1girl"], "errors": {"search": "timeout"}}
+        t = api.format_identify(o)
+        for want in ("IDENTIFY miku.png", "CHARACTERS: hatsune_miku (0.99)", "[high, iqdb 96%] title: t https://d/1",
+                     "DESCRIPTION: a girl", "TAGS: 1girl", "[search unavailable: timeout]"):
+            self.assertIn(want, t)
 
 
 class TaggerMerge(unittest.TestCase):

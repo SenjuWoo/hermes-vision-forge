@@ -178,42 +178,6 @@ def cmd_set(args) -> int:
     return 0
 
 
-def cmd_describe(args) -> int:
-    from .vision import describe, verify
-    if args.cmd != "verify" and getattr(args, "ground_tags", False):
-        from .tagger import grounding_prompt
-        args.prompt = grounding_prompt(args.images, args.prompt or "")
-    if args.cmd == "verify":
-        r = verify(args.image, args.claim, rec=load_record())
-    elif getattr(args, "accurate", False):
-        from . import accurate
-        r = accurate.describe(args.images, args.prompt or "", args.mode, args.max_tokens)
-    else:
-        r = describe(args.images, args.prompt or "", args.mode, args.max_tokens, rec=load_record())
-    if args.json:
-        print(json.dumps({k: r.get(k) for k in ("text", "mode", "images", "model", "refused", "retried",
-                                                 "seconds", "server_note")}, indent=2, ensure_ascii=False))
-    else:
-        try:
-            print(r["text"])
-        except UnicodeEncodeError:
-            sys.stdout.buffer.write((r["text"] + "\n").encode("utf-8"))
-    return 2 if r.get("refused") else 0
-
-
-def cmd_lens(args) -> int:
-    from .lens import identify
-    r = identify(args.image, hl=args.hl, describe_locally=args.describe, max_matches=args.max_matches)
-    if args.json:
-        print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
-    else:
-        try:
-            print(r["text"])
-        except UnicodeEncodeError:
-            sys.stdout.buffer.write((r["text"] + "\n").encode("utf-8"))
-    return 0 if (r.get("overview") or r.get("visual_matches") or r.get("web_results")) else 2
-
-
 def _print(text: str) -> None:
     try:
         print(text)
@@ -221,30 +185,61 @@ def _print(text: str) -> None:
         sys.stdout.buffer.write((text + "\n").encode("utf-8"))
 
 
-def cmd_tags(args) -> int:
-    from .tagger import tag_images
-    th = {}
-    if args.general is not None:
-        th["general"] = args.general
-    if args.character is not None:
-        th["character"] = args.character
-    r = tag_images(args.images, th)
-    if args.json:
-        print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
+def _emit(r: dict, as_json: bool) -> None:
+    if as_json:
+        _print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
     else:
         _print(r["text"])
+
+
+def cmd_describe(args) -> int:
+    from . import api
+    if args.cmd == "verify":
+        r = api.verify(args.image, args.claim)
+    else:
+        r = api.describe(args.images, args.mode, args.prompt or "", args.max_tokens, accurate=args.accurate,
+                         ground_tags=args.ground_tags, fresh=args.fresh)
+    _emit(r, args.json)
+    return 2 if r.get("refused") else 0
+
+
+def cmd_lens(args) -> int:
+    from .inputs import resolve
+    from .lens import identify
+    r = identify(resolve(args.image), hl=args.hl, describe_locally=args.describe, max_matches=args.max_matches)
+    _emit(r, args.json)
+    return 0 if (r.get("overview") or r.get("visual_matches") or r.get("web_results")) else 2
+
+
+def cmd_tags(args) -> int:
+    from . import api
+    r = api.tags(args.images, args.general, args.character, fresh=args.fresh, top=args.top)
+    _emit(r, args.json)
     return 0
 
 
 def cmd_search(args) -> int:
-    from .websearch import reverse_search
-    r = reverse_search(args.image, args.engines)
-    if args.json:
-        print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
-    else:
-        _print(r["text"])
+    from . import api
+    r = api.search(args.image, args.engines, "full" if args.full else "brief", fresh=args.fresh)
+    _emit(r, args.json)
     found = any((e.get("results") or e.get("overview") or e.get("feature_results")) for e in r["engines"].values())
     return 0 if found else 2
+
+
+def cmd_identify(args) -> int:
+    from . import api
+    r = api.identify(args.image, web=not args.local, describe_image=not args.no_describe, engines=args.engines,
+                     fresh=args.fresh)
+    _emit(r, args.json)
+    return 0 if (r.get("characters") or r.get("best") or r.get("description")) else 2
+
+
+def cmd_batch(args) -> int:
+    from . import api
+    r = api.batch(args.folder, ops=args.ops, out=args.output, recursive=args.recursive, limit=args.limit,
+                  sidecar=args.sidecar, trigger=args.trigger or "", fresh=args.fresh)
+    _emit(r, args.json)
+    return 1 if r["errors"] and not r["ok"] else 0
 
 
 def cmd_saucenao_key(args) -> int:
@@ -297,34 +292,58 @@ def main(argv=None) -> int:
     p.add_argument("--full", action="store_true", help="also probe a real nude photograph (photographic case)")
     p.add_argument("--image", help="also probe your own image file")
     p.add_argument("--expect", default="", help="comma-separated words the --image answer must contain")
+    p = sub.add_parser("identify", help="START HERE: characters, source, description and tags in one call")
+    p.add_argument("image", help="path, URL, data URI, 'clipboard' or 'screen'")
+    p.add_argument("--local", action="store_true", help="no web search: the image stays on this machine")
+    p.add_argument("--no-describe", action="store_true", help="skip the local caption (faster, no GPU)")
+    p.add_argument("--engines", help="search engines (default saucenao,iqdb,ascii2d,tracemoe,yandex,lens)")
+    p.add_argument("--fresh", action="store_true", help="ignore cached answers for this image")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
     p = sub.add_parser("describe", help="describe image(s) with the local model (prints the answer)")
-    p.add_argument("images", nargs="+", help="image paths, URLs or data URIs")
+    p.add_argument("images", nargs="+", help="paths, URLs, data URIs, 'clipboard' or 'screen'")
     p.add_argument("--mode", choices=["describe", "caption", "tags", "ocr"], default="describe")
     p.add_argument("--prompt", help="specific question/instruction")
     p.add_argument("--max-tokens", type=int, default=1024)
     p.add_argument("--accurate", action="store_true", help="answer with the accurate model (Gemma-4-26B-A4B NSFW)")
     p.add_argument("--ground-tags", action="store_true",
                    help="anime/illustration: feed the local booru tags + character names to the model first")
+    p.add_argument("--fresh", action="store_true", help="ignore the cached answer")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p = sub.add_parser("verify", help="check a caption/claim against an image")
     p.add_argument("image")
     p.add_argument("claim")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("lens", help="identify an image on the web with Google Lens (free, no key; sends the image to Google)")
-    p.add_argument("image", help="image path, URL or data URI")
+    p.add_argument("image", help="path, URL, data URI, 'clipboard' or 'screen'")
     p.add_argument("--describe", action="store_true", help="also add the local model's description")
     p.add_argument("--max-matches", type=int, default=25, help="visual matches to print (default 25)")
     p.add_argument("--hl", default="en", help="result language (default en)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p = sub.add_parser("tags", help="booru tags + characters + rating with the local WD EVA02 and Kagami-24k taggers")
-    p.add_argument("images", nargs="+", help="image paths, URLs or data URIs")
+    p.add_argument("images", nargs="+", help="paths, URLs, data URIs, 'clipboard' or 'screen'")
     p.add_argument("--general", type=float, help="general tag threshold (default 0.45)")
     p.add_argument("--character", type=float, help="character tag threshold (default 0.5)")
+    p.add_argument("--top", type=int, help="keep only the N strongest general tags")
+    p.add_argument("--fresh", action="store_true")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("search", help="reverse image search: SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai")
-    p.add_argument("image", help="image path, URL or data URI")
+    p.add_argument("image", help="path, URL, data URI, 'clipboard' or 'screen'")
     p.add_argument("--engines", help="comma list (saucenao,iqdb,ascii2d,tracemoe,yandex,ehentai,lens) or all")
+    p.add_argument("--full", action="store_true", help="every hit per engine (default: best matches + 3 per engine)")
+    p.add_argument("--fresh", action="store_true", help="ignore results cached in the last 3 days")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("batch", help="tag/caption a folder into JSONL (+ optional LoRA .txt sidecars); resumable")
+    p.add_argument("folder")
+    p.add_argument("--ops", default="tags,caption", help="comma list: tags, caption, describe")
+    p.add_argument("--output", help="JSONL path (default <folder>/hermes-vision.jsonl)")
+    p.add_argument("--recursive", action="store_true")
+    p.add_argument("--limit", type=int, default=0, help="new images this run (0 = all)")
+    p.add_argument("--sidecar", choices=["none", "tags", "caption", "both"], default="none")
+    p.add_argument("--trigger", help="trigger word prepended to sidecar files")
+    p.add_argument("--fresh", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("cache", help="answer cache: stats, or --clear")
+    p.add_argument("--clear", action="store_true")
     p = sub.add_parser("saucenao-key", help="store your free SauceNAO api key (hidden prompt)")
     p.add_argument("--clear", action="store_true", help="remove the stored key")
     sub.add_parser("install-taggers", help="download/export the local booru taggers (WD EVA02 + Kagami-24k)")
@@ -386,6 +405,17 @@ def _dispatch(args) -> int:
         return smoke_test(full=args.full, image=args.image, expect=[w for w in args.expect.split(",") if w.strip()])
     if c in ("describe", "verify"):
         return cmd_describe(args)
+    if c == "identify":
+        return cmd_identify(args)
+    if c == "batch":
+        return cmd_batch(args)
+    if c == "cache":
+        from . import cache
+        if args.clear:
+            log(f"cache cleared ({cache.clear()} entries)")
+        else:
+            print(json.dumps(cache.stats()))
+        return 0
     if c == "lens":
         return cmd_lens(args)
     if c == "tags":

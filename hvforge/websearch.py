@@ -246,7 +246,7 @@ def parse_iqdb(page: str) -> dict:
         rating = re.search(r"Rating: (\w)", info)
         tags = info.split("Tags:", 1)[1].strip() if "Tags:" in info else ""
         others = [_abs(u) for u in re.findall(r'<span class="el">\s*<a href="([^"]+)"', tbl)]
-        item = {"title": kind, "url": _abs(link.group(1)) if link else "",
+        item = {"title": "", "match": kind, "url": _abs(link.group(1)) if link else "",
                 "similarity": float(sim.group(1)) if sim else 0.0,
                 "site": rows[1].split(" ")[0] if len(rows) > 1 else "",
                 "size": next((r for r in rows if re.match(r"^\d+×\d+", r)), ""),
@@ -262,7 +262,7 @@ def search_iqdb(data: bytes, mime: str, *, timeout: float = 60) -> dict:
     body, ct = _multipart([("MAX_FILE_SIZE", "8388608")], [("file", (f"image.{_ext(mime)}", data, mime))])
     _, _, raw = _http(IQDB_URL, data=body, headers={"Content-Type": ct}, timeout=timeout)
     r = parse_iqdb(raw.decode("utf-8", "replace"))
-    r["results"] = [x for x in r["results"] if x["title"] != "Possible match" or x["similarity"] >= 80]
+    r["results"] = [x for x in r["results"] if x["match"] != "Possible match" or x["similarity"] >= 80]
     return r
 
 
@@ -493,6 +493,10 @@ def search_lens(data: bytes, mime: str, *, timeout: float = 120) -> dict:
             "note": f"Google blocked the request: {r['blocked']}" if r.get("blocked") else ""}
 
 
+def declined(text: str) -> bool:
+    return bool(re.match(r"^\s*(i can.?t|i cannot|i'm not able|i am not able|sorry)", text or "", re.I))
+
+
 SEARCHERS = {"saucenao": search_saucenao, "iqdb": search_iqdb, "ascii2d": search_ascii2d,
              "tracemoe": search_tracemoe, "yandex": search_yandex, "ehentai": search_ehentai,
              "lens": search_lens}
@@ -518,14 +522,25 @@ def parse_engines(spec) -> list[str]:
     return out
 
 
-def reverse_search(image: str, engines=None, *, timeout: float = 120) -> dict:
-    """Run the selected engines in parallel; one failing engine never sinks the rest."""
+def reverse_search(image: str, engines=None, *, timeout: float = 120, detail: str = "brief",
+                   fresh: bool = False) -> dict:
+    """Run the selected engines in parallel; one failing engine never sinks the rest.
+    Answers are cached per image + engine for 3 days (fresh=True bypasses)."""
+    from . import cache
     from .vision import load_image
     names = parse_engines(engines)
     uri, label = load_image(image)
+    digest = cache.image_digest(uri)
     head, _, b64 = uri.partition(",")
     data, mime = base64.b64decode(b64), head[5:].split(";")[0]
     t0 = time.time()
+    res, todo = {}, []
+    for n in names:
+        hit = None if fresh else cache.get("search", digest, {"engine": n})
+        if hit is not None:
+            res[n] = hit
+        else:
+            todo.append(n)
 
     def one(name):
         s = time.time()
@@ -535,19 +550,60 @@ def reverse_search(image: str, engines=None, *, timeout: float = 120) -> dict:
         except Exception as e:  # network, layout change, rate limit
             r = {"error": str(e)}
         r["seconds"] = round(time.time() - s, 1)
+        if not r.get("error") and not r.get("skipped"):
+            cache.put("search", digest, {"engine": name}, r)
         return name, r
 
-    with ThreadPoolExecutor(max_workers=len(names)) as ex:
-        res = dict(ex.map(one, names))
+    if todo:
+        with ThreadPoolExecutor(max_workers=len(todo)) as ex:
+            res.update(dict(ex.map(one, todo)))
     out = {"image": label, "engines": {n: res[n] for n in names}, "seconds": round(time.time() - t0, 1)}
-    out["text"] = format_search(out)
+    out["best"] = best_matches(out)
+    out["text"] = format_search(out, brief=(detail != "full"))
     log(f"search: {label} -> " + ", ".join(
         f"{n}:{'err' if r.get('error') else 'skip' if r.get('skipped') else len(r.get('results') or [])}"
-        for n, r in out["engines"].items()) + f" in {out['seconds']} s")
+        + ("(c)" if r.get("cached") else "") for n, r in out["engines"].items()) + f" in {out['seconds']} s")
     return out
 
 
-def _line(n: str, x: dict) -> str:
+_SURE = {"saucenao": 85.0, "iqdb": 88.0}
+
+
+def best_matches(out: dict, limit: int = 5) -> list[dict]:
+    """The few results worth acting on, strongest first, with a confidence
+    word: high (scored engine over its sure line, or trace.moe >= 90%),
+    medium (scored but lower, or ascii2d's first hit agreeing with another
+    engine on artist/title), low (everything else is left out)."""
+    picks = []
+    eng = out.get("engines") or {}
+    seen_text = " ".join(json.dumps(r.get("results") or [], ensure_ascii=False).lower()
+                         for n, r in eng.items() if n != "ascii2d")
+    for n, r in eng.items():
+        for i, x in enumerate((r.get("results") or [])[:5]):
+            sim = x.get("similarity")
+            conf = None
+            if n in _SURE and sim is not None:
+                conf = "high" if sim >= _SURE[n] else "medium" if sim >= 70 else None
+            elif n == "tracemoe" and sim is not None:
+                conf = "high" if sim >= 90 else "medium" if sim >= 85 else None
+            elif n == "ascii2d" and i < 3:
+                who = str(x.get("artist") or "").lower()
+                conf = "medium" if who and who in seen_text else None
+            if conf:
+                keep = {k: x[k] for k in ("url", "site", "title", "artist", "characters", "material", "episode",
+                                          "at", "rating", "source") if x.get(k)}
+                picks.append(dict(keep, engine=n, similarity=sim, confidence=conf))
+    picks.sort(key=lambda p: (p["confidence"] != "high", -(p.get("similarity") or 0)))
+    dedup, urls = [], set()
+    for p in picks:
+        if p.get("url") in urls:
+            continue
+        urls.add(p.get("url"))
+        dedup.append(p)
+    return dedup[:limit]
+
+
+def _line(n: str, x: dict, brief: bool = False) -> str:
     bits = []
     if x.get("similarity"):
         bits.append(f"{x['similarity']:g}%")
@@ -565,38 +621,66 @@ def _line(n: str, x: dict) -> str:
         s += f"\n  {x['url']}"
     if x.get("source") and x.get("source") != x.get("url") and str(x["source"]).startswith("http"):
         s += f"\n  source: {x['source']}"
-    if x.get("artist_url"):
+    if x.get("artist_url") and not brief:
         s += f"\n  artist page: {x['artist_url']}"
     if n == "iqdb" and x.get("tags"):
-        s += f"\n  tags: {x['tags'][:600]}"
-    if n == "yandex" and x.get("description"):
+        s += f"\n  tags: {x['tags'][:160 if brief else 600]}"
+    if n == "yandex" and x.get("description") and not brief:
         s += f"\n  {x['description'][:200]}"
     return s
 
 
-def format_search(out: dict, per_engine: int = 8) -> str:
-    lines = [f"REVERSE IMAGE SEARCH for {out['image']} ({out['seconds']} s). Higher similarity = more "
-             "certain; a match on several engines is near-certain. Results come from public web indexes."]
+def format_search(out: dict, per_engine: int = 8, brief: bool = False) -> str:
+    """brief (default for AI callers): best matches first, then at most 3
+    lines per engine that found something, and one line for the rest."""
+    lines = [f"REVERSE IMAGE SEARCH for {out['image']} ({out['seconds']} s)."]
+    best = out.get("best") if "best" in out else best_matches(out)
+    if best:
+        lines.append("BEST MATCHES (confidence from similarity and cross-engine agreement):")
+        for b in best:
+            sim = f" {b['similarity']:g}%" if b.get("similarity") is not None else ""
+            desc = "; ".join(f"{k}: {b[k]}" for k in ("site", "title", "artist", "characters", "material", "episode",
+                                                       "at") if b.get(k))
+            lines.append(f"- [{b['confidence']}, {b['engine']}{sim}] {desc}\n  {b.get('url', '')}")
+    elif brief:
+        lines.append("No confident match: nothing scored high enough. Engine hits below are leads only.")
+    if not brief:
+        lines.append("Higher similarity = more certain; a match on several engines is near-certain. "
+                     "Results come from public web indexes.")
+    quiet = []
+    n_per = 3 if brief else per_engine
     for n, r in out["engines"].items():
-        lines.append(f"\n## {n} — {ENGINE_INFO[n]}")
+        tag = " (cached)" if r.get("cached") else ""
         if r.get("skipped"):
-            lines.append(f"skipped: {r['skipped']}")
+            quiet.append(f"{n}: skipped ({r['skipped']})" if not brief else f"{n}: skipped")
             continue
         if r.get("error"):
-            lines.append(f"error: {r['error']}")
+            quiet.append(f"{n}: error ({r['error'][:160]})")
             continue
-        if r.get("overview"):
-            lines.append(f"AI overview: {r['overview'][:1200]}")
-        if r.get("tags"):
-            lines.append(f"Yandex image tags: {', '.join(r['tags'][:15])}")
         res = r.get("results") or []
         if not res and not r.get("feature_results") and not r.get("overview"):
-            lines.append("no match" + (f" ({r['note']})" if r.get("note") else ""))
+            quiet.append(f"{n}: no match" + (f" ({r['note']})" if r.get("note") and not brief else ""))
             continue
-        lines += [_line(n, x) for x in res[:per_engine]]
-        if r.get("feature_results"):
+        lines.append(f"\n## {n}{tag}" + ("" if brief else f" — {ENGINE_INFO[n]}"))
+        if r.get("overview"):
+            ov = r["overview"]
+            if declined(ov):
+                ov = "(Google declined to describe this image; its visual matches below still apply)"
+            lines.append(f"AI overview: {ov[:400 if brief else 1200]}")
+        if r.get("tags") and not brief:
+            lines.append(f"Yandex image tags: {', '.join(r['tags'][:15])}")
+        shown, urls = [], set()
+        for x in res:  # engines repeat a post (ascii2d colour + feature hits): one line per URL
+            if x.get("url") and x["url"] in urls:
+                continue
+            urls.add(x.get("url"))
+            shown.append(x)
+        lines += [_line(n, x, brief) for x in shown[:n_per]]
+        if r.get("feature_results") and not brief:
             lines.append("feature search (bovw):")
             lines += [_line(n, x) for x in r["feature_results"][:5]]
-        if r.get("note") and res:
+        if r.get("note") and res and not brief:
             lines.append(f"note: {r['note']}")
+    if quiet:
+        lines.append("\n" + "; ".join(quiet))
     return "\n".join(lines)

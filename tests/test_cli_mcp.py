@@ -59,8 +59,8 @@ class Mcp(unittest.TestCase):
         self.assertEqual(by_id[1]["result"]["protocolVersion"], "2025-06-18")
         self.assertEqual(by_id[1]["result"]["serverInfo"]["name"], "hermes-vision")
         names = [t["name"] for t in by_id[2]["result"]["tools"]]
-        self.assertEqual(names, ["vision_describe", "vision_tags", "vision_search", "vision_verify", "vision_lens",
-                                 "vision_status", "vision_server"])
+        self.assertEqual(names, ["vision_identify", "vision_describe", "vision_tags", "vision_search",
+                                 "vision_verify", "vision_batch", "vision_server"])
         for t in by_id[2]["result"]["tools"]:
             self.assertEqual(t["inputSchema"]["type"], "object")
         self.assertEqual(by_id[3]["error"]["code"], -32602)
