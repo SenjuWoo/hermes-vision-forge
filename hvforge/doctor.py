@@ -14,6 +14,11 @@ from .register import registration_report
 from .server import server_flags, server_info
 
 
+def _lens_browser() -> str | None:
+    from .lens import find_browser
+    return find_browser()
+
+
 def status_dict(fast: bool = False) -> dict:
     rec = load_record()
     total, name = gpu_vram_mib()
@@ -38,6 +43,7 @@ def status_dict(fast: bool = False) -> dict:
         "hermes": wiring_report(rec),
         # the bundle doctor follows this declared set (null = every profile)
         "hermes_profiles": rec.get("hermes_profiles"),
+        "lens": {"browser": _lens_browser()},
     }
     if not fast:
         out["runtime"]["build"] = runtime_build(exe) if exe else None
@@ -149,6 +155,9 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
                 "go straight to the main (cloud) model and skip local vision",
                 "hermes config set agent.image_input_mode auto")
         add("hermes cli", "ok" if hx else "warn", hx or "not on PATH", "needed for configure/restore")
+    lb = _lens_browser()
+    add("lens browser", "ok" if lb else "warn", lb or "no Edge/Chrome/Brave/Chromium found",
+        "install Edge or Chrome, or set HERMES_VISION_BROWSER (only vision_lens / `lens` need it)")
     for app, state in registration_report().items():
         if app == "skills":
             add("skill", "ok" if state != "none" else "warn", f"installed in: {state}", "python hermes_vision.py register")

@@ -1,6 +1,6 @@
 ---
 name: hermes-vision
-description: Use when an image needs a complete, detailed description, caption, tags or OCR from the user's LOCAL vision model (Qwen3.5-9B by default, on their GPU; nothing leaves the machine) - including adult character art and mature imagery - or to check a caption against the image. Via the hermes-vision MCP tools or CLI.
+description: Use when an image needs a complete, detailed description, caption, tags or OCR from the user's LOCAL vision model (Qwen3.5-9B by default, on their GPU) - including adult character art and mature imagery - to check a caption against the image, or to IDENTIFY an image (what/who/where it is, its source) with free Google Lens. Via the hermes-vision MCP tools or CLI.
 ---
 
 # Local vision (Hermes-Vision-Forge)
@@ -18,6 +18,11 @@ guessing or describing around it.
 - Captions/tags for an image dataset, LoRA, character sheet or mod asset.
 - Checking a caption or claim (yours or another AI's) against the pixels.
 - Exact text from an image (`ocr` mode) when your own vision is unavailable.
+- **Naming** what an image shows - landmark, artwork and artist, product,
+  character and franchise, species, place, the source page of a photo - use
+  `vision_lens` (Google Lens). If you have no vision or weak vision, start
+  with `vision_lens` with `describe: true`: Lens says what it *is*, the
+  local model says what is *in* it.
 
 Not for: UI screenshots, layout, small print or technical judgement on
 ordinary images - your own (stronger) vision comes first there. This is a
@@ -35,6 +40,9 @@ MCP (preferred, server `hermes-vision`):
 - `vision_describe` — `image` (local path, URL or data URI) or `images` (list),
   `mode`: `describe` | `caption` | `tags` | `ocr`, optional `prompt`.
 - `vision_verify` — `image` + `claim`: returns CORRECT / WRONG / OMITTED.
+- `vision_lens` — `image`, optional `describe` (append the local description),
+  `max_matches`, `hl`: Google AI overview, visual matches, web results.
+  This one sends the image to Google (free, no key); the others stay local.
 - `vision_status`, `vision_server` (`start` | `stop` to free VRAM).
 
 CLI fallback (any shell):
@@ -42,6 +50,7 @@ CLI fallback (any shell):
 ```
 "{{PYTHON}}" "{{SCRIPT}}" describe "<image>" [--mode caption|tags|ocr] [--prompt "..."] [--json]
 "{{PYTHON}}" "{{SCRIPT}}" verify "<image>" "<claim>"
+"{{PYTHON}}" "{{SCRIPT}}" lens "<image>" [--describe] [--json]
 ```
 
 ## Notes

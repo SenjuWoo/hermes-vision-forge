@@ -181,6 +181,19 @@ def cmd_describe(args) -> int:
     return 2 if r.get("refused") else 0
 
 
+def cmd_lens(args) -> int:
+    from .lens import identify
+    r = identify(args.image, hl=args.hl, describe_locally=args.describe, max_matches=args.max_matches)
+    if args.json:
+        print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
+    else:
+        try:
+            print(r["text"])
+        except UnicodeEncodeError:
+            sys.stdout.buffer.write((r["text"] + "\n").encode("utf-8"))
+    return 0 if (r.get("overview") or r.get("visual_matches") or r.get("web_results")) else 2
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hermes_vision.py",
                                  description="Hermes-Vision-Forge: local vision for Hermes and any AI tool")
@@ -218,6 +231,12 @@ def main(argv=None) -> int:
     p.add_argument("image")
     p.add_argument("claim")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("lens", help="identify an image on the web with Google Lens (free, no key; sends the image to Google)")
+    p.add_argument("image", help="image path, URL or data URI")
+    p.add_argument("--describe", action="store_true", help="also add the local model's description")
+    p.add_argument("--max-matches", type=int, default=25, help="visual matches to print (default 25)")
+    p.add_argument("--hl", default="en", help="result language (default en)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
     sub.add_parser("mcp", help="run the stdio MCP server (for AI clients)")
     p = sub.add_parser("register", help="register the MCP server + skill with Claude Code, Codex, Grok, Kimi")
     p.add_argument("--apps", help="comma list: claude,grok,codex,kimi,skills (default: all found)")
@@ -269,6 +288,8 @@ def _dispatch(args) -> int:
         return smoke_test(full=args.full, image=args.image, expect=[w for w in args.expect.split(",") if w.strip()])
     if c in ("describe", "verify"):
         return cmd_describe(args)
+    if c == "lens":
+        return cmd_lens(args)
     if c == "mcp":
         from .mcp import serve
         return serve()

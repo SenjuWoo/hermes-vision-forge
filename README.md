@@ -41,9 +41,18 @@ wiring is reversible with one `restore` command.
   and VRAM. Earlier, a softer abliterated 8B build declined direct adult text
   and was dropped.
 - **Every AI on the machine can use it.** `install` registers a stdio MCP
-  server (`vision_describe`, `vision_verify`, `vision_status`,
-  `vision_server`) and a routing skill with Claude Code, Codex, Grok and
-  Kimi. Anything else can call the `describe` / `verify` CLI.
+  server (`vision_describe`, `vision_verify`, `vision_lens`,
+  `vision_status`, `vision_server`) and a routing skill with Claude Code,
+  Codex, Grok and Kimi. Anything else can call the `describe` / `verify` /
+  `lens` CLI.
+- **Web identification with Google Lens — free, no key.** The local model
+  says what is *in* a picture; `vision_lens` / `lens` says what it *is*:
+  the landmark, artwork and artist, product, character, species, place or
+  archive photo, with Google's AI overview, visual matches and web results.
+  It drives the Edge or Chrome already on the machine headless, so there is
+  nothing to install, no account and no API key. Built for AIs with no or
+  weak vision; `--describe` adds the local description to the same answer.
+  This one tool does send the image to Google.
 - **The best model and quant your card fits.** VRAM is detected and both
   are picked for you: the 9B on 11 GB+ cards (Q8_0 from 15 GB, Q6_K from
   11 GB), the 8B at Q4_K_M with a 4k context below that — weights,
@@ -107,6 +116,7 @@ without downloading or changing anything.
 | Disk | ~11 GB free for the Q8_0 weights, projector and runtime (~21 GB to keep both models) |
 | Network | First install only (model + runtime downloads) |
 | Hermes Agent | Optional — the MCP server and CLI work without it |
+| Browser | Edge (built into Windows), Chrome, Brave or Chromium — only for `lens` |
 
 ## Use it from any AI
 
@@ -127,6 +137,7 @@ exactly what `register` added. MCP tools:
 |---|---|---|
 | `vision_describe` | `image` or `images` (path, URL or data URI), `mode` (`describe`, `caption`, `tags`, `ocr`), `prompt`, `max_tokens` | the model's answer |
 | `vision_verify` | `image`, `claim` | CORRECT / WRONG / OMITTED per detail |
+| `vision_lens` | `image`, `describe` (add the local description), `max_matches`, `hl` | Google Lens: AI overview, visual matches (site — title), web results |
 | `vision_status` | – | server, model, GPU |
 | `vision_server` | `action`: `start` / `stop` | result |
 
@@ -138,6 +149,7 @@ python hermes_vision.py describe photo.jpg                 # frank full descript
 python hermes_vision.py describe a.png b.png --mode tags   # booru-style tags, several images
 python hermes_vision.py describe shot.png --mode ocr --json
 python hermes_vision.py verify photo.jpg "a woman in a red dress"
+python hermes_vision.py lens photo.jpg --describe          # what/who/where it is + local description
 ```
 
 `describe` exits 2 if the answer is still declined after its one direct
@@ -155,6 +167,7 @@ retry, so scripts can tell.
 | `set --hermes-profiles all\|name,name` | Declare which Hermes profiles route vision to the local server; profiles not declared keep their provider's vision by design |
 | `test [--full] [--image FILE --expect word,word]` | Smoke test; `--full` adds the nude photograph probe |
 | `describe` / `verify` | Use the model from a shell (above) |
+| `lens IMAGE [--describe] [--max-matches N] [--hl en] [--json]` | Identify the image with Google Lens (web; sends the image to Google) |
 | `mcp` | Run the stdio MCP server (what clients launch) |
 | `register` / `unregister [--apps claude,codex,grok,kimi]` | Add/remove the MCP server + skill |
 | `status [--json]` | GPU, files, server, Hermes wiring, client registration |
@@ -172,7 +185,10 @@ server on demand), `HERMES_VISION_NO_SWAP=1` (share the GPU instead of
 swapping out a sibling server), `HERMES_VISION_PROFILES=default,code`
 (wire only these Hermes profiles), `HERMES_VISION_FILE_LOG=0` (no file log),
 `HERMES_VISION_BACKROOM_ROOT=<folder>` (Backroom-Forge somewhere other than
-next to this folder).
+next to this folder), `HERMES_VISION_BROWSER=<path to a Chromium .exe>`
+(the browser `lens` uses; default: Edge, then Chrome, Brave, Chromium),
+`HERMES_VISION_LENS_DUMP=<file>` (save the raw Lens page to diagnose a
+changed Google layout).
 
 ## How it works
 
@@ -206,7 +222,10 @@ Per-model server flags come from the pin: Qwen3.5 runs with thinking off
 token budget thinking and returned no answer), and both models use Qwen's
 recommended sampling (`--top-k 20 --top-p 0.8 --presence-penalty 1.5`),
 which stopped long tag lists looping into "no_X, no_Y, …" until the token
-cap. Clients still choose the temperature.
+cap. Clients still choose the temperature. The server runs one slot
+(`--parallel 1`): with llama.cpp's default of four, the context is one pool
+shared by every slot, and four image requests at once overflowed it and all
+failed with "Context size has been exceeded"; one slot queues them instead.
 
 GPU layers are not forced: llama.cpp's `--fit` places what fits in free
 VRAM. If another llama-server on port 8081 (Backroom-Forge's text model)
@@ -216,6 +235,20 @@ request. `HERMES_VISION_NO_SWAP=1` shares the card instead, at a large
 speed cost (see Honest status). The swap takes Backroom-Forge's own GPU
 lock and waits on its request leases, so both tools agree on who holds the
 card. Local probes ignore `HTTP_PROXY`.
+
+### Google Lens (`lens` / `vision_lens`)
+
+A small local page posts the image to `lens.google.com` inside a headless
+Edge/Chrome with its own profile (`.runtime/lens/profile`, separate from
+your browser), waits for the results page to render, and reads it back as
+text: the AI overview's prose (citation chips dropped), the visual-match
+cards as `site — title` (product cards keep price and stock), and web
+results. One search runs at a time; ~10 s warm, ~30 s on the first run.
+There is no official free Lens API, so this follows Google's current page
+layout — if Google changes it, the output falls back to the page's plain
+text and `HERMES_VISION_LENS_DUMP` captures the page for a fix. Google may
+decline to name private individuals in its overview; the visual matches
+and web results still come back.
 
 ### Image sizing
 
@@ -240,7 +273,8 @@ Kept separate:
   the unittest suite (quant picker, pins, install-record contract, server
   arguments, netstat parsing incl. localized output, declined-answer matching,
   image loading, Hermes YAML reading, client-config editing, file lock,
-  CLI, and the MCP protocol over a real subprocess), an install
+  CLI, the Google Lens page parser on a fixture page, and the MCP
+  protocol over a real subprocess), an install
   `--dry-run`, and `doctor --json`. CodeQL analyses the Python and the
   workflows.
 - **Opt-in integration** (`HVF_HERMES_IT=1 python -m unittest
@@ -295,6 +329,11 @@ hard disk), v0.4.0, GPU otherwise idle:
 - **If a sibling tool swaps the vision server out,** Hermes image requests
   fail until something starts it again (the MCP tools and CLI restart it
   on demand; Hermes does not). `start` or the logon autostart brings it back.
+- **Google Lens is a web search, not local.** On three public-domain test
+  images it named the Eiffel Tower, Botticelli's *Birth of Venus* (with
+  artist, medium and the Uffizi) and the exact Fortepan archive record of
+  the 1906 studio nude, with matching source pages. Google's overview
+  declines to identify private people and its layout can change.
 - **The first `hermes config set` round is slow** (Hermes' CLI takes
   7–18 s per call); later `install` / `configure` runs only read the
   configs and finish in seconds.
@@ -316,6 +355,11 @@ client, and prints the fix for each failure.
 - **Hermes still answers images from the cloud.** Start a new chat
   (config is read per session) and run `status`. A profile created after
   install needs `configure`.
+- **`lens` shows a block page or no results.** Google answered with a
+  captcha or consent page, or changed its layout. Wait and retry (solving
+  one search at lens.google.com in a normal browser clears a captcha for
+  your connection), or capture the page with
+  `HERMES_VISION_LENS_DUMP=lens.html` and report it.
 - **An AI client does not show the tools.** Restart it (MCP servers load
   at start), then `status` shows each client's registration.
 

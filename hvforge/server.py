@@ -130,6 +130,11 @@ def build_server_args(exe, rec: dict, main_gguf: Path, mmproj: Path) -> list[str
             # fits and offloads the rest when another model holds VRAM. A forced
             # -ngl 999 into a full card was measured crawling >12 min at load.
             "--alias", MODEL_ALIAS, "--flash-attn", "on",
+            # One slot: with the default 4 the -c context is one KV pool shared by
+            # every slot, and four image requests at once (~2000 tokens each)
+            # overflowed it and all failed with "Context size has been exceeded".
+            # One slot queues them instead and gives each the whole context.
+            "--parallel", "1",
             "--image-min-tokens", str(int(rec["image_min_tokens"])),
             "--image-max-tokens", str(int(rec["image_max_tokens"])),
             "--cache-type-k", cache, "--cache-type-v", cache]
@@ -337,6 +342,12 @@ def _start_locked(rec: dict) -> str:
     if health(port) == "ok":
         return "already up (started by another caller)"
     main_gguf, mmproj = model_paths(rec)
+    if rec.get("exists") and rec.get("server_flags") != server_flags(rec):
+        # an upgrade changed the flags: keep install.json true for sibling spawners
+        from .common import save_record
+        rec["server_flags"] = server_flags(rec)
+        save_record(rec)
+        log("updated server_flags in install.json for this version")
     # Bound but not answering yet (autostart still loading, another agent's
     # start, Backroom's spawn): adopt it instead of racing a second process.
     bound = port_pids(port)

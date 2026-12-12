@@ -108,6 +108,7 @@ class ServerArgs(unittest.TestCase):
         self.assertEqual(self.val("--cache-type-k"), "q8_0")
         self.assertEqual(self.val("--host"), "127.0.0.1")
         self.assertEqual(self.val("--alias"), "hermes-vision-uncensored")
+        self.assertEqual(self.val("--parallel"), "1")  # shared KV pool overflowed with 4 slots
         self.assertEqual(self.val("--sleep-idle-seconds"), str(common.DEFAULTS["sleep_idle_seconds"]))
         self.assertNotIn("--load-mode", self.args)
 

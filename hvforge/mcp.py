@@ -60,6 +60,28 @@ TOOLS = [
         },
     },
     {
+        "name": "vision_lens",
+        "description": (
+            "Identify an image on the web with Google Lens (free, no API key, through a headless browser "
+            "on the user's machine). Names what the picture shows - landmark, artwork and artist, product, "
+            "character and franchise, species, game, place, meme - and returns Google's AI overview, "
+            "visual matches (site + page title) and web results. Use it when you have no vision, weak "
+            "vision, or need the NAME or SOURCE of something, not just a description. Unlike the other "
+            "tools, this sends the image to Google. describe=true adds the local model's description. "
+            "Takes ~10-30 s."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "image": {"type": "string", "description": _IMAGE_DESC},
+                "describe": {"type": "boolean", "default": False,
+                             "description": "Also run the local vision model and append its description."},
+                "max_matches": {"type": "integer", "default": 25, "minimum": 1, "maximum": 100},
+                "hl": {"type": "string", "default": "en", "description": "Result language code."},
+            },
+            "required": ["image"],
+        },
+    },
+    {
         "name": "vision_status",
         "description": "State of the local vision server (up/loading/down/asleep), model, GPU VRAM, Hermes wiring.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -102,6 +124,11 @@ def call_tool(name: str, args: dict) -> dict:
     if name == "vision_verify":
         r = vision.verify(str(args.get("image") or ""), str(args.get("claim") or ""))
         return _text(_prefix(r) + r["text"])
+    if name == "vision_lens":
+        from .lens import identify
+        r = identify(str(args.get("image") or ""), hl=str(args.get("hl") or "en"),
+                     describe_locally=bool(args.get("describe")), max_matches=int(args.get("max_matches") or 25))
+        return _text(r["text"])
     if name == "vision_status":
         from .doctor import status_dict
         return _text(status_dict(fast=True))
@@ -137,7 +164,8 @@ def handle(req: dict) -> dict | None:
                                  "judgement your own (stronger) vision comes first. A vision specialist, not a "
                                  "technical advisor: never consult it on code, architecture or technical decisions; "
                                  "do consult it for content planning tied to an image (pose, caption, scene or "
-                                 "character detail)."),
+                                 "character detail). Call vision_lens to NAME an image (what/who/where it is, "
+                                 "its source pages) through Google Lens - it sends the image to Google."),
             }
         elif method == "ping":
             result = {}

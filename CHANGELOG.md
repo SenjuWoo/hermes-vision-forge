@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.0 — 2026-12-11
+
+**New**
+- Google Lens web identification, free and without an API key:
+  `vision_lens` (MCP) and `python hermes_vision.py lens IMAGE`. The local
+  model says what is in a picture; Lens names what it is — landmark,
+  artwork and artist, product, character, species, place, the archive or
+  page a photo comes from — and returns Google's AI overview, the
+  visual-match cards (site — title, products with price and stock) and
+  web results. It runs the Edge or Chrome already installed, headless, with
+  its own profile under `.runtime/lens/`; nothing extra to install.
+  `describe` / `--describe` appends the local model's description, so an
+  AI with no or weak vision gets identity and content in one call. Unlike
+  the other tools this one sends the image to Google.
+- `doctor` checks for a browser Lens can use and `status` reports it;
+  `HERMES_VISION_BROWSER` picks one, `HERMES_VISION_LENS_DUMP` saves the raw
+  page if Google's layout changes.
+- The routing skill and MCP instructions route "what/who/where is this"
+  questions to `vision_lens`. Re-run `python hermes_vision.py register`
+  after upgrading and restart MCP clients to pick it up.
+
+**Fixed**
+- The vision server now runs one request slot (`--parallel 1`). With
+  llama.cpp's default four slots the 8k context was one pool shared by all
+  of them; four image requests arriving together overflowed it and every
+  one failed with "Context size has been exceeded". Requests now queue and
+  each gets the whole context. `install.json`'s `server_flags` is
+  refreshed on the next server start; `restart` applies it now.
+
 ## 0.4.3 — 2026-12-09
 
 **Changed**
