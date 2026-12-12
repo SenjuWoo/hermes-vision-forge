@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — 2026-12-11
+
+- The SauceNAO key in `.runtime/keys.json` is now encrypted with Windows
+  DPAPI (readable only by your Windows user; a 0600 file elsewhere). A key
+  saved by 0.6.0 as plain JSON is still read and is re-encrypted the next
+  time it is saved. 0.6.0 was tagged but never released.
+
 ## 0.6.0 — 2026-12-11
 
 **New**

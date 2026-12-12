@@ -111,6 +111,23 @@ class Parsers(unittest.TestCase):
             if old_env is not None:
                 os.environ["HERMES_VISION_SAUCENAO_KEY"] = old_env
 
+    def test_key_store_roundtrip_not_cleartext(self):
+        import tempfile
+        old_env, old_path = os.environ.pop("HERMES_VISION_SAUCENAO_KEY", None), websearch.KEYS_PATH
+        with tempfile.TemporaryDirectory() as d:
+            websearch.KEYS_PATH = Path(d) / "keys.json"
+            try:
+                websearch.set_saucenao_key("abc123def456")
+                self.assertEqual(websearch.saucenao_key(), "abc123def456")
+                if os.name == "nt":
+                    self.assertNotIn(b"abc123def456", websearch.KEYS_PATH.read_bytes())
+                websearch.set_saucenao_key("")
+                self.assertEqual(websearch.saucenao_key(), "")
+            finally:
+                websearch.KEYS_PATH = old_path
+                if old_env is not None:
+                    os.environ["HERMES_VISION_SAUCENAO_KEY"] = old_env
+
     def test_format_marks_errors_and_skips(self):
         out = {"image": "a.png", "seconds": 1.0,
                "engines": {"iqdb": {"error": "HTTP 503"}, "saucenao": {"skipped": "no key"},

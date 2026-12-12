@@ -16,6 +16,7 @@ Every engine gets the image only when it is selected; nothing is cached.
 from __future__ import annotations
 
 import base64
+import ctypes
 import html as _html
 import json
 import os
@@ -30,7 +31,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import __version__
-from .common import RUNTIME_DIR, FileLock, atomic_write_json, log, read_json
+from .common import RUNTIME_DIR, FileLock, log
 
 KEYS_PATH = RUNTIME_DIR / "keys.json"
 ASCII2D_DIR = RUNTIME_DIR / "ascii2d"
@@ -52,21 +53,67 @@ ENGINE_INFO = {
 
 
 # ------------------------------------------------------------------- keys
+class _Blob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    """Windows DPAPI (CryptProtectData / CryptUnprotectData), current-user scope."""
+    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    buf = ctypes.create_string_buffer(data, len(data))
+    src, dst = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), _Blob()
+    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(dst)):  # UI_FORBIDDEN
+        raise OSError("DPAPI call failed")
+    try:
+        return ctypes.string_at(dst.pbData, dst.cbData)
+    finally:
+        kernel32.LocalFree(dst.pbData)
+
+
+def _read_keys() -> dict:
+    try:
+        raw = KEYS_PATH.read_bytes()
+    except OSError:
+        return {}
+    try:
+        if os.name == "nt" and not raw.lstrip().startswith(b"{"):
+            raw = _dpapi(base64.b64decode(raw), protect=False)
+        doc = json.loads(raw.decode("utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_keys(keys: dict) -> None:
+    """Encrypted with DPAPI on Windows (only this Windows user can read it);
+    elsewhere a 0600 file. Never in git (.runtime/ is ignored)."""
+    KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    blob = json.dumps(keys).encode("utf-8")
+    if os.name == "nt":
+        blob = base64.b64encode(_dpapi(blob, protect=True))
+    tmp = KEYS_PATH.with_name(KEYS_PATH.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(blob)
+    os.replace(tmp, KEYS_PATH)
+
+
 def saucenao_key() -> str:
     """Env HERMES_VISION_SAUCENAO_KEY wins, else .runtime/keys.json (never in git)."""
     env = os.environ.get("HERMES_VISION_SAUCENAO_KEY", "").strip()
     if env:
         return env
-    return str((read_json(KEYS_PATH, {}) or {}).get("saucenao") or "").strip()
+    return str(_read_keys().get("saucenao") or "").strip()
 
 
 def set_saucenao_key(key: str) -> None:
-    keys = read_json(KEYS_PATH, {}) or {}
+    keys = _read_keys()
     if key:
         keys["saucenao"] = key.strip()
     else:
         keys.pop("saucenao", None)
-    atomic_write_json(KEYS_PATH, keys)
+    _write_keys(keys)
 
 
 # ------------------------------------------------------------------- http
