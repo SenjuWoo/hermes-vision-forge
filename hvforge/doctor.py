@@ -209,7 +209,17 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
         "install Edge or Chrome, or set HERMES_VISION_BROWSER (vision_lens and the ascii2d engine need it)")
     for app, state in registration_report().items():
         if app == "skills":
-            add("skill", "ok" if state != "none" else "warn", f"installed in: {state}", "python hermes_vision.py register")
+            if state.startswith("none"):
+                # Not a defect: the bundle parks any external hermes-vision skill
+                # copy by design (last-resort rules live in its backroom-consult
+                # skill); the tools stay reachable over MCP/CLI either way.
+                add("skill", "ok",
+                    "not installed in provider skill dirs (by design since 0.8.1: the Ultimate AI Starter "
+                    "Bundle parks this skill and carries the last-resort rules itself; local vision stays "
+                    "reachable over MCP/CLI)",
+                    "opt in to also install the forge skill: python hermes_vision.py register --skill")
+            else:
+                add("skill", "ok", f"installed in: {state}")
         elif state != "registered" and not state.startswith("via "):
             add(f"mcp {app}", "warn", state, "python hermes_vision.py register")
         else:

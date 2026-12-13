@@ -91,7 +91,9 @@ def cmd_install(args) -> int:
         log("dry run: would download/verify model + llama.cpp, start the server, "
             + (f"wire {len(targets(rec))} Hermes profile(s) (opt-in), " if wiring == "on" else
                "leave Hermes auxiliary.vision on your provider (opt-in: --wire-hermes), ")
-            + "register MCP clients, "
+            + "register MCP clients (skipping any already reached through the uabs-toolbox aggregator), "
+            + ("install the hermes-vision routing skill (opt-in), " if getattr(args, "skill", False)
+               else "leave the routing skill uninstalled (opt-in: --skill), ")
             + ("" if args.no_taggers else "install the local booru taggers, ")
             + ("download the accurate model, " if args.accurate else "")
             + "and run the smoke test")
@@ -133,7 +135,7 @@ def cmd_install(args) -> int:
     else:
         log("no Hermes profiles found — skipping Hermes wiring (run `configure --profiles all` after installing Hermes)")
     if not args.no_register:
-        register()
+        register(install_skill=True if getattr(args, "skill", False) else None)
     if getattr(args, "autostart", False) and not args.no_autostart:
         from .autostart import install_autostart
         install_autostart()
@@ -342,7 +344,12 @@ def main(argv=None) -> int:
     p.add_argument("--autostart", action="store_true",
                    help="start the server at logon (default: it starts on the first call and frees VRAM when idle)")
     p.add_argument("--no-autostart", action="store_true", help="accepted for compatibility (autostart is off by default)")
-    p.add_argument("--no-register", action="store_true", help="skip MCP/skill registration for Claude/Codex/Grok/Kimi")
+    p.add_argument("--no-register", action="store_true",
+                   help="skip MCP registration for Claude/Codex/Grok/Kimi (a client already covered by the "
+                        "uabs-toolbox aggregator keeps that route; the routing skill installs only with --skill)")
+    p.add_argument("--skill", action="store_true",
+                   help="also install the hermes-vision routing skill into provider skill dirs "
+                        "(default: not installed — the Ultimate AI Starter Bundle parks this skill by design)")
     p.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     p.add_argument("--no-taggers", action="store_true",
                    help="skip the local booru taggers (WD EVA02 + Kagami-24k, ~2 GB)")
@@ -427,8 +434,13 @@ def main(argv=None) -> int:
     p.add_argument("--quant", choices=["q4_k_m", "iq3_m"], help="default: q4_k_m on 16 GB+, iq3_m below")
     sub.add_parser("swap-back", help=argparse.SUPPRESS)
     sub.add_parser("mcp", help="run the stdio MCP server (for AI clients)")
-    p = sub.add_parser("register", help="register the MCP server + skill with Claude Code, Codex, Grok, Kimi")
-    p.add_argument("--apps", help="comma list: claude,grok,codex,kimi,skills (default: all found)")
+    p = sub.add_parser("register", help="register the MCP server with Claude Code, Codex, Grok, Kimi "
+                                        "(clients already reached through the uabs-toolbox aggregator keep that route; "
+                                        "the routing skill installs only with --skill)")
+    p.add_argument("--apps", help="comma list: claude,grok,codex,kimi,skills (default: all found; naming 'skills' installs the routing skill)")
+    p.add_argument("--skill", action="store_true",
+                   help="also install the hermes-vision routing skill into provider skill dirs "
+                        "(default: not installed — the Ultimate AI Starter Bundle parks this skill by design)")
     p = sub.add_parser("unregister", help="remove the MCP server + skill from AI clients")
     p.add_argument("--apps")
     p = sub.add_parser("status", help="GPU, files, server, Hermes wiring, client registration")
@@ -526,7 +538,8 @@ def _dispatch(args) -> int:
     if c in ("register", "unregister"):
         from .register import register
         apps = {a.strip() for a in args.apps.split(",")} if args.apps else None
-        register(apps, remove=(c == "unregister"))
+        register(apps, remove=(c == "unregister"),
+                 install_skill=True if getattr(args, "skill", False) else None)
         return 0
     if c == "status":
         from .doctor import print_status, status_dict

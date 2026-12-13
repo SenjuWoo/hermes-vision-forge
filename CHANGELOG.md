@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.8.1 — 2026-12-13
+
+Coordination with the Ultimate AI Starter Bundle (uabs v8.69.2+): the bundle
+parks any external `hermes-vision` skill copy and launches the MCP server
+through its uabs-toolbox aggregator, so the forge stops fighting it.
+
+**Changed**
+- **The routing skill is opt-in now.** `install`/`register` no longer copy
+  `skills/hermes-vision/SKILL.md` into provider skill dirs; the bundle parks
+  such copies by design (moved to a timestamped backup, never deleted) and
+  carries the last-resort rules in its own `backroom-consult` skill. Pass
+  `--skill` (to `install` or `register`), name `skills` in `--apps`, or set
+  `HERMES_VISION_INSTALL_SKILL=1` to install it anyway. The in-repo source
+  skill is unchanged.
+- **No duplicate direct MCP entry beside an aggregator.** A client whose MCP
+  config already contains a `toolbox` server (Claude Code / Grok on a
+  uabs-managed machine) keeps that route; `register` reports
+  `via <name> (aggregator; direct registration skipped)` instead of adding a
+  direct entry the bundle would park at its next install. Codex/Kimi (no
+  aggregator) still get direct entries.
+- **`doctor`/`status` treat the parked state as correct.** An absent skill
+  now reports OK ("the bundle parks this skill; tools stay reachable via
+  MCP/CLI") instead of a warning asking to re-register, and the same applies
+  to aggregator-routed MCP. `unregister` still removes forge-installed
+  copies on request.
+
+**Tests**
+- 82 tests pass (6 new: skill skipped by default, skill installed when
+  named, TOML aggregator parsing, direct entry skipped under an aggregator,
+  direct entry added without one, descriptive absent-skill report; dry-run
+  plan wording for `--skill`).
+
 ## 0.8.0 — 2026-12-13
 
 Local vision is opt-in for Hermes image input, and nothing sits in VRAM from

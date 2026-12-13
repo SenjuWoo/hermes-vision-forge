@@ -32,6 +32,13 @@ class Cli(unittest.TestCase):
         # 0.8.0: Hermes wiring and autostart are opt-in, and the plan says so
         self.assertIn("leave Hermes auxiliary.vision on your provider", r.stdout)
         self.assertIn("autostart off", r.stdout)
+        # 0.8.1: the routing skill is opt-in (the bundle parks it); an
+        # aggregator-covered client keeps its existing route
+        self.assertIn("leave the routing skill uninstalled (opt-in: --skill)", r.stdout)
+        self.assertIn("skipping any already reached through the uabs-toolbox aggregator", r.stdout)
+        r = cli("install", "--dry-run", "--skill")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("install the hermes-vision routing skill (opt-in)", r.stdout)
         r = cli("install", "--dry-run", "--wire-hermes", "--autostart")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Hermes profile(s) (opt-in)", r.stdout)

@@ -1,5 +1,5 @@
-"""Register the vision MCP server and its routing skill with every AI client
-found on this machine, so any agent can call local vision when it needs it.
+"""Register the vision MCP server with every AI client found on this machine,
+so any agent can call local vision when it needs it.
 
 Client CLIs are used where they exist (`claude mcp add -s user`, `grok mcp
 add`) because those clients rewrite their own config files while running;
@@ -7,10 +7,24 @@ the rest are edited in place after a timestamped backup. Every operation is
 idempotent: re-running updates a moved path and changes nothing otherwise.
 Hermes is not given the MCP by default: it reaches this server through the
 skill/CLI, or through opt-in `auxiliary.vision` wiring (`configure`).
+
+Two coordination rules with the Ultimate AI Starter Bundle (uabs):
+- A client that already reaches this server through an aggregator (its MCP
+  config contains a `toolbox` server) keeps that route: the forge does not
+  add a direct entry beside it. The bundle parks direct entries and launches
+  this server through the aggregator, so a duplicate direct entry would be
+  undone at the next bundle install anyway.
+- The routing skill (`skills/hermes-vision/SKILL.md` with {{PYTHON}} /
+  {{SCRIPT}} placeholders) is the forge's own record and is **not** installed
+  into provider skill dirs by default: the bundle parks any external
+  `hermes-vision` skill copy and carries the last-resort rules in its own
+  `backroom-consult` skill, so an installed copy would just be moved aside.
+  `register --skill` (or HERMES_VISION_INSTALL_SKILL=1) opts back in.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from datetime import datetime
@@ -118,7 +132,27 @@ def _cli(exe: str, *args: str, timeout: int = 120):
     return run([path, *args], timeout=timeout)
 
 
+def _toml_aggregators(text: str) -> list[str]:
+    """Names of `[mcp_servers.<name>]` sections whose name contains 'toolbox'
+    (an aggregator such as uabs-toolbox proxying several MCP servers)."""
+    return [m.group(1).strip('"') for m in
+            re.finditer(r"^\s*\[mcp_servers\.([A-Za-z0-9_.\"-]+?)\]", text, re.M)
+            if "toolbox" in m.group(1).lower()]
+
+
+def _via(aggs: list[str]) -> str:
+    return f"via {', '.join(aggs)} (aggregator; direct registration skipped — the bundle launches hermes-vision through it)"
+
+
 def _claude(cmd: str, args: list[str], remove_only: bool) -> str:
+    if not remove_only:
+        try:
+            data = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8"))
+            agg = _aggregator_names(data.get("mcpServers") or {})
+            if agg:
+                return _via(agg)
+        except (OSError, ValueError):
+            pass
     if not shutil.which("claude"):
         return "skipped (claude CLI not found)"
     get = _cli("claude", "mcp", "get", MCP_NAME)
@@ -137,10 +171,14 @@ def _claude(cmd: str, args: list[str], remove_only: bool) -> str:
 
 
 def _grok(cmd: str, args: list[str], remove_only: bool) -> str:
-    if not shutil.which("grok"):
-        return "skipped (grok CLI not found)"
     cfg = Path.home() / ".grok" / "config.toml"
     text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    if not remove_only:
+        agg = _toml_aggregators(text)
+        if agg:
+            return _via(agg)
+    if not shutil.which("grok"):
+        return "skipped (grok CLI not found)"
     present = f"[mcp_servers.{MCP_NAME}]" in text
     if remove_only:
         if not present:
@@ -155,9 +193,13 @@ def _grok(cmd: str, args: list[str], remove_only: bool) -> str:
     return "registered" if r and r.returncode == 0 else f"FAILED: {((r.stdout or '') + (r.stderr or ''))[-300:] if r else ''}"
 
 
-def register(apps: set[str] | None = None, remove: bool = False) -> list[str]:
+def register(apps: set[str] | None = None, remove: bool = False,
+             install_skill: bool | None = None) -> list[str]:
     cmd, args = server_command()
     want = {a.lower() for a in apps} if apps else None
+    if install_skill is None:
+        install_skill = (os.environ.get("HERMES_VISION_INSTALL_SKILL") == "1"
+                         or (want is not None and "skills" in want))
     report: list[str] = []
     if want is None or "claude" in want:
         report.append(f"Claude Code: {_claude(cmd, args, remove)}")
@@ -172,6 +214,17 @@ def register(apps: set[str] | None = None, remove: bool = False) -> list[str]:
             continue
         try:
             text = p.read_text(encoding="utf-8")
+            if not remove:
+                if t["kind"] == "toml":
+                    agg = _toml_aggregators(text)
+                else:
+                    try:
+                        agg = _aggregator_names((json.loads(text).get("mcpServers") or {}))
+                    except ValueError:
+                        agg = []
+                if agg:
+                    report.append(f"{t['app']}: {_via(agg)}")
+                    continue
             if t["kind"] == "toml":
                 new, did = toml_remove(text) if remove else toml_upsert(text, cmd, args)
             else:
@@ -186,23 +239,26 @@ def register(apps: set[str] | None = None, remove: bool = False) -> list[str]:
         else:
             report.append(f"{t['app']}: {'not registered' if remove else 'already registered'}")
     if want is None or "skills" in want:
-        body = None if remove else render_skill()
-        for root in skill_roots():
-            dest = root / SKILL_NAME / "SKILL.md"
-            if remove:
-                if dest.exists():
-                    dest.unlink()
-                    try:
-                        dest.parent.rmdir()
-                    except OSError:
-                        pass
-                    report.append(f"skill removed: {dest}")
-                continue
-            if dest.exists() and dest.read_text(encoding="utf-8") == body:
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(body, encoding="utf-8")
-            report.append(f"skill installed: {dest}")
+        if not remove and not install_skill:
+            report.append("skill: not installed (opt in with: register --skill; the bundle parks this skill)")
+        else:
+            body = None if remove else render_skill()
+            for root in skill_roots():
+                dest = root / SKILL_NAME / "SKILL.md"
+                if remove:
+                    if dest.exists():
+                        dest.unlink()
+                        try:
+                            dest.parent.rmdir()
+                        except OSError:
+                            pass
+                        report.append(f"skill removed: {dest}")
+                    continue
+                if dest.exists() and dest.read_text(encoding="utf-8") == body:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(body, encoding="utf-8")
+                report.append(f"skill installed: {dest}")
     for line in report:
         log(line)
     log("restart those apps / start new chats to load the hermes-vision tools")
@@ -240,9 +296,7 @@ def registration_report() -> dict[str, str]:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         if f"[mcp_servers.{MCP_NAME}]" not in text:
-            agg = [m.group(1).strip('"') for m in
-                   re.finditer(r"^\s*\[mcp_servers\.([A-Za-z0-9_.\"-]+?)\]", text, re.M)]
-            agg = [n for n in agg if "toolbox" in n.lower()]
+            agg = _toml_aggregators(text)
             out[app] = f"via {', '.join(agg)} (aggregator)" if agg else "not registered"
         else:
             out[app] = "registered" if _paths_in(text, [str(SCRIPT)]) else "stale path"
@@ -250,10 +304,14 @@ def registration_report() -> dict[str, str]:
     kimi = home / ".kimi-code" / "mcp.json"
     if kimi.exists():
         try:
-            ent = (json.loads(kimi.read_text(encoding="utf-8")).get("mcpServers") or {}).get(MCP_NAME)
-            out["Kimi"] = "registered" if ent and str(SCRIPT) in (ent.get("args") or []) else (
-                "stale path" if ent else "not registered")
+            servers = json.loads(kimi.read_text(encoding="utf-8")).get("mcpServers") or {}
+            ent = servers.get(MCP_NAME)
+            agg = _aggregator_names(servers)
+            out["Kimi"] = ("registered" if ent and str(SCRIPT) in (ent.get("args") or []) else
+                           "stale path" if ent else
+                           f"via {', '.join(agg)} (aggregator)" if agg else "not registered")
         except (OSError, ValueError):
             out["Kimi"] = "unknown"
-    out["skills"] = ", ".join(str(r.parent.name) for r in skill_roots() if (r / SKILL_NAME / "SKILL.md").exists()) or "none"
+    out["skills"] = (", ".join(str(r.parent.name) for r in skill_roots() if (r / SKILL_NAME / "SKILL.md").exists())
+                     or "none (not installed by default: the bundle parks this skill; tools stay reachable via MCP/CLI)")
     return out

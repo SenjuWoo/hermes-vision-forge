@@ -40,8 +40,13 @@ command undoes.
   Earlier, a softer 8B build declined direct text about mature content and
   was dropped.
 - **Every AI on the machine can use it, AI-first.** `install` registers a
-  stdio MCP server and a routing skill with Claude Code, Codex, Grok and
-  Kimi. One call, `vision_identify`, answers "what is this image": the
+  stdio MCP server with Claude Code, Codex, Grok and Kimi (a client already
+  reached through the uabs-toolbox aggregator keeps that route instead of
+  getting a duplicate direct entry). The routing skill is opt-in
+  (`--skill`): the Ultimate AI Starter Bundle parks any external
+  `hermes-vision` skill copy by design and carries the last-resort rules in
+  its own `backroom-consult` skill. One call, `vision_identify`, answers
+  "what is this image": the
   characters, the source with a confidence, a frank caption and the tags,
   in ~20 s, and instantly the second time (answers are cached by image).
   Replies are short text written for a model to read, or full JSON on
@@ -150,19 +155,35 @@ whether Hermes wiring is on) without downloading or changing anything.
 
 ## Use it from any AI
 
-`install` (or `python hermes_vision.py register`) adds the MCP server and a
-`hermes-vision` skill to every client it finds:
+`install` (or `python hermes_vision.py register`) adds the MCP server to
+every client it finds:
 
 | Client | Where |
 |---|---|
-| Claude Code | `claude mcp add -s user hermes-vision …` + `~/.claude/skills/hermes-vision` |
-| Codex | `[mcp_servers.hermes-vision]` in `~/.codex/config.toml` + `~/.agents/skills` |
-| Grok CLI | `grok mcp add hermes-vision …` + `~/.grok/skills` |
-| Kimi Code | `mcpServers` in `~/.kimi-code/mcp.json` + `~/.kimi-code/skills` |
+| Claude Code | `claude mcp add -s user hermes-vision …` |
+| Codex | `[mcp_servers.hermes-vision]` in `~/.codex/config.toml` |
+| Grok CLI | `grok mcp add hermes-vision …` |
+| Kimi Code | `mcpServers` in `~/.kimi-code/mcp.json` |
+
+A client whose MCP config already contains a `toolbox` aggregator (the
+Ultimate AI Starter Bundle's uabs-toolbox) is left alone: it reaches these
+tools through the aggregator, and the bundle launches this server from it,
+so a duplicate direct entry would be parked at the next bundle install.
 
 Config files are backed up before they are edited; `unregister` removes
-exactly what `register` added. The installed skill tells the model to read
-the image itself first and to call these when they add something. MCP tools:
+exactly what `register` added.
+
+The routing skill (`skills/hermes-vision/SKILL.md` in this repo, with
+`{{PYTHON}}` / `{{SCRIPT}}` placeholders) is **not** installed into provider
+skill dirs by default: the bundle parks any external `hermes-vision` skill
+copy (moved to a timestamped backup, never deleted) and carries the
+last-resort rules in its own `backroom-consult` skill, so an installed copy
+would just be moved aside. Pass `--skill` (to `install` or `register`), or
+set `HERMES_VISION_INSTALL_SKILL=1`, to also install it (into
+`~/.claude/skills`, `~/.agents/skills`, `~/.grok/skills`,
+`~/.kimi-code/skills`, whichever exist). When installed, the skill tells
+the model to read the image itself first and to call these tools when they
+add something. MCP tools:
 
 | Tool | Arguments | Returns |
 |---|---|---|
@@ -232,7 +253,7 @@ retry, so scripts can tell.
 | `describe [--ground-tags] [--accurate]` / `verify` | Use the model from a shell (above) |
 | `lens IMAGE [--describe] [--max-matches N] [--hl en] [--json]` | Identify the image with Google Lens (web; sends the image to Google) |
 | `mcp` | Run the stdio MCP server (what clients launch) |
-| `register` / `unregister [--apps claude,codex,grok,kimi]` | Add/remove the MCP server + skill |
+| `register [--apps claude,codex,grok,kimi] [--skill]` / `unregister` | Add/remove the MCP server (the routing skill only with `--skill`, or by naming `skills` in `--apps`) |
 | `status [--json]` | GPU, files, server, Hermes wiring, client registration |
 | `doctor [--json] [--deep]` | Every check with the fix for each failure; `--deep` re-hashes the model |
 | `configure [--profiles all\|name,name]` | Opt in: wire these Hermes profiles' `auxiliary.vision` to the local server |

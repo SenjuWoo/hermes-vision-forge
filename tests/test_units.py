@@ -610,6 +610,67 @@ class WiringOptIn(unittest.TestCase):
         self.assertEqual(register._aggregator_names({"other": {"command": "x"}}), [])
 
 
+class SkillOptIn(unittest.TestCase):
+    """0.8.1: the routing skill is not installed into provider dirs by default
+    (the Ultimate AI Starter Bundle parks any external copy), and a client
+    already reached through a toolbox aggregator gets no duplicate direct
+    MCP entry."""
+
+    def test_skill_skipped_by_default(self):
+        with tempfile.TemporaryDirectory() as td, \
+             unittest.mock.patch.object(register, "skill_roots", lambda: [Path(td)]), \
+             unittest.mock.patch.dict(os.environ):
+            os.environ.pop("HERMES_VISION_INSTALL_SKILL", None)
+            out = register.register(apps={"skills"}, install_skill=False)
+            self.assertFalse((Path(td) / "hermes-vision" / "SKILL.md").exists())
+            self.assertTrue(any("not installed" in line for line in out))
+
+    def test_skill_installed_when_named(self):
+        with tempfile.TemporaryDirectory() as td, \
+             unittest.mock.patch.object(register, "skill_roots", lambda: [Path(td)]), \
+             unittest.mock.patch.dict(os.environ):
+            os.environ.pop("HERMES_VISION_INSTALL_SKILL", None)
+            register.register(apps={"skills"})  # naming 'skills' opts in
+            body = (Path(td) / "hermes-vision" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("{{PYTHON}}", (register.SKILL_SRC.read_text(encoding="utf-8")))  # source keeps placeholders
+            self.assertNotIn("{{SCRIPT}}", body)  # installed copy is rendered
+
+    def test_toml_aggregators_parsing(self):
+        text = ('[mcp_servers.toolbox]\ncommand = "uabs-toolbox.exe"\n'
+                '[mcp_servers.hermes-vision]\ncommand = "python"\n'
+                '[mcp_servers.context7]\ncommand = "npx"\n')
+        self.assertEqual(register._toml_aggregators(text), ["toolbox"])
+        self.assertEqual(register._toml_aggregators("[mcp_servers.hermes-vision]\n"), [])
+
+    def test_direct_entry_skipped_under_aggregator(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "config.toml"
+            p.write_text('[mcp_servers.toolbox]\ncommand = "uabs-toolbox.exe"\n', encoding="utf-8")
+            target = [{"app": "Codex", "path": p, "kind": "toml"}]
+            with unittest.mock.patch.object(register, "_file_targets", lambda: target):
+                out = register.register(apps={"codex"})
+            after = p.read_text(encoding="utf-8")
+            self.assertNotIn("mcp_servers.hermes-vision", after)
+            self.assertTrue(any("aggregator" in line for line in out))
+
+    def test_direct_entry_added_without_aggregator(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "config.toml"
+            p.write_text('[mcp_servers.context7]\ncommand = "npx"\n', encoding="utf-8")
+            target = [{"app": "Codex", "path": p, "kind": "toml"}]
+            with unittest.mock.patch.object(register, "_file_targets", lambda: target):
+                register.register(apps={"codex"})
+            self.assertIn("mcp_servers.hermes-vision", p.read_text(encoding="utf-8"))
+
+    def test_skill_report_is_descriptive_when_absent(self):
+        with tempfile.TemporaryDirectory() as td, \
+             unittest.mock.patch.object(register, "skill_roots", lambda: [Path(td)]), \
+             unittest.mock.patch.object(Path, "home", lambda: Path(td)):
+            state = register.registration_report()["skills"]
+            self.assertTrue(state.startswith("none"), state)
+            self.assertIn("bundle parks", state)
+
+
 if __name__ == "__main__":
     unittest.main()
 
