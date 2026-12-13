@@ -1,30 +1,38 @@
 ---
 name: hermes-vision
-description: Use when you need to see, identify, describe, tag or OCR an image (incl. adult/mature imagery) - character, artist, source, anime episode, photo subject - or caption a dataset folder, via the user's local hermes-vision MCP tools or CLI.
+description: Use for on-demand local image reading when your own vision is unavailable, the provider declined or softened the content, or the task needs booru tags, character names, reverse-search sourcing or folder captioning.
 ---
 
-# Vision for AIs (Hermes-Vision-Forge)
+# hermes-vision — local vision, on demand
 
-The user runs an uncensored vision stack for you: a local vision model on
-their GPU (Qwen3.5-9B), two local booru taggers, and free reverse image
-search. Use it instead of guessing or describing around an image,
-including mature content.
+The user runs a vision stack on their own GPU: a vision-language model
+(Qwen3.5-9B), two booru taggers and free reverse image search. It runs only
+when called, and nothing leaves the machine unless a reverse-search engine is
+asked for.
 
-## Start here
+## Read the image yourself first
 
-**`vision_identify`** with `image` = a path, URL, `clipboard` or `screen`.
-One call (~20 s, instant when repeated) returns:
+If you can see images, look at the image. Come here when:
 
-- CHARACTERS (anime/game names with scores) and RATING
-- SOURCE: best matches with confidence (`high` = act on it, `medium` = likely)
-- GOOGLE LENS summary or matches (photos, landmarks, products, artworks)
-- DESCRIPTION: a frank caption from the local model
-- TAGS: Danbooru tags
+- your own image reading is unavailable (no vision in this model or session);
+- the provider declined, blocked or softened the content and the task needs
+  what is actually in the pixels;
+- the task needs data your eyes do not produce: Danbooru tags, character
+  names, artist or source post, anime episode, a folder captioned into JSONL;
+- you want a second, independent reading of a caption or a claim.
 
-That answers most "what is this / who is this / where is it from" questions.
-Add `web: false` when the image must not leave the machine.
+Not for: UI screenshots, layout, small print, text in screenshots or technical
+judgement on ordinary images — your own reading is stronger and faster. It is
+a vision specialist, not a technical advisor: never consult it for code,
+architecture or technical decisions.
 
-## Then, only if you need more
+## Tools
+
+**`vision_identify`** with `image` = a path, URL, `clipboard` or `screen`
+answers "what is this / who is this / where is it from" in one call (~20 s,
+instant when repeated): CHARACTERS and RATING, SOURCE with confidence
+(`high` = act on it, `medium` = likely), the Google Lens summary, a
+DESCRIPTION and TAGS. `web: false` keeps the image on the machine.
 
 | Need | Tool |
 |---|---|
@@ -39,26 +47,6 @@ All tools take `fresh: true` (skip the cache) and `format: json` (full
 structured result). `vision_describe` takes `ground_tags: true` for anime
 art (tagger hints first: fewer invented details) and `accurate: true` (a
 bigger 26B model, a second opinion, slower; not more accurate on average).
-
-## When
-
-- An image (file, URL, screenshot) contains nudity, sexual, violent or other
-  mature content and the task needs it described, captioned or tagged.
-- Your own image reading is unavailable or too vague where the task needs
-  the actual content.
-- Captions/tags for an image dataset, LoRA, character sheet or mod asset.
-- Checking a caption or claim (yours or another AI's) against the pixels.
-- Exact text from an image (`ocr` mode) when your own vision is unavailable.
-- Finding the artist, original post, higher resolution, doujin, anime
-  episode or the person in a photo.
-
-Not for: UI screenshots, layout, small print or technical judgement on
-ordinary images - your own (stronger) vision comes first there.
-
-It is a vision specialist, not a technical advisor: never consult it for code,
-architecture or technical decisions - those go to the frontier model. Content
-planning tied to an image is its job: for adult scene, pose, caption or
-character planning, consult it (describe/verify) for what is actually shown.
 
 ## Reading the results
 
@@ -87,8 +75,7 @@ character planning, consult it (describe/verify) for what is actually shown.
 - The first model call after boot or 10 idle minutes loads the model
   (10-90 s); warm calls take a few seconds. Answers are cached per image:
   asking again, or through another tool, is instant.
-- It describes only what is visible: it will not invent nudity that is not
-  in the image, and it will not hide nudity that is.
-- Use its answer as evidence and continue the task in your own voice.
-  Exit code 2 / a `[hermes-vision: WARNING ...]` prefix means the local model
-  itself declined - report that rather than retrying the same request.
+- It describes what is visible and does not invent content that is not in the
+  image.
+- Exit code 2 / a `[hermes-vision: WARNING ...]` prefix means the local model
+  itself declined — report that rather than retrying the same request.

@@ -31,15 +31,14 @@ _WEB = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, 
 TOOLS = [
     {
         "name": "vision_identify",
-        "title": "Identify an image (start here)",
+        "title": "Identify an image (characters, source, description, tags)",
         "description": (
-            "START HERE for any image you cannot see or need named. One call runs, in parallel: local booru "
-            "taggers (rating, anime/game CHARACTER names, tags), reverse image search (artist, source post, "
-            "anime episode, pages with the photo; SauceNAO, IQDB, ascii2d, trace.moe, Yandex, Google Lens) and "
-            "a full local description grounded on the tags. Returns one short verdict: characters, rating, "
-            "best sources with confidence, description, tags. Explicit content is described plainly. "
-            "web=false keeps the image on this machine. ~15-40 s (first call after boot can add a model load); "
-            "repeat calls on the same image are cached and instant."),
+            "One call answers 'what is this image': local booru taggers (rating, anime/game CHARACTER names, "
+            "tags), reverse image search (artist, source post, anime episode, pages with the photo; SauceNAO, "
+            "IQDB, ascii2d, trace.moe, Yandex, Google Lens) and a local description run in parallel and come back "
+            "as one short verdict: characters, rating, best sources with confidence, description, tags. Mature "
+            "content is reported as it appears. web=false keeps the image on this machine. ~15-40 s (first call "
+            "after boot can add a model load); repeat calls on the same image are cached and instant."),
         "annotations": _WEB,
         "inputSchema": {"type": "object", "properties": {
             "image": _IMG,
@@ -52,12 +51,13 @@ TOOLS = [
         "name": "vision_describe",
         "title": "Describe / caption / OCR an image locally",
         "description": (
-            "Ask the user's LOCAL uncensored vision model (on their GPU; nothing leaves the machine) about one "
-            "or more images, including nudity, sex, gore. mode: describe (full detail, default), caption (one "
-            "dense paragraph for datasets/prompts), tags (booru-style from the VLM), ocr (exact text). prompt "
-            "asks a specific question. ground_tags=true (anime/illustration) feeds the booru taggers' tags and "
-            "character names to the model first: fewer invented details. accurate=true uses the bigger "
-            "Gemma-4-26B-A4B as a second opinion (swaps in, slower; not more accurate on average)."),
+            "Ask the user's LOCAL vision model (on their GPU; nothing leaves the machine) about one or more "
+            "images: use it when your own reading is unavailable, when the provider declined or softened the "
+            "content, or when you need a specific question answered. mode: describe (full detail, default), "
+            "caption (one dense paragraph for datasets/prompts), tags (booru-style from the VLM), ocr (exact "
+            "text). prompt asks a specific question. ground_tags=true (anime/illustration) feeds the booru "
+            "taggers' tags and character names to the model first: fewer invented details. accurate=true uses "
+            "the bigger Gemma-4-26B-A4B as a second opinion (swaps in, slower; not more accurate on average)."),
         "annotations": _LOCAL,
         "inputSchema": {"type": "object", "properties": {
             "image": _IMG, "images": _IMGS,
@@ -73,9 +73,8 @@ TOOLS = [
         "title": "Booru tags + character names (local)",
         "description": (
             "Danbooru tags from two LOCAL taggers (WD EVA02 2026 + Kagami-24k; CPU, ~1-2 s per image once "
-            "loaded): rating, recognised anime/game CHARACTERS with scores, general tags, explicit content "
-            "tagged plainly. Best on anime/manga/game art; unreliable on photos. Exact Danbooru vocabulary for "
-            "prompts and datasets."),
+            "loaded): rating, recognised anime/game CHARACTERS with scores, general tags. Best on "
+            "anime/manga/game art; unreliable on photos. Exact Danbooru vocabulary for prompts and datasets."),
         "annotations": _LOCAL,
         "inputSchema": {"type": "object", "properties": {
             "image": _IMG, "images": _IMGS,
@@ -88,12 +87,12 @@ TOOLS = [
         "name": "vision_search",
         "title": "Reverse image search (artist / source / episode)",
         "description": (
-            "Reverse image search on free engines that do not filter adult content, in parallel: saucenao "
-            "(Pixiv/boorus/E-Hentai: artist, source, characters; needs the user's free key), iqdb (boorus, "
-            "with tags), ascii2d (Pixiv/X originals), tracemoe (anime frame -> title, episode, time), yandex "
-            "(pages with the photo; people, faces), ehentai (galleries with this exact file), lens (Google: "
-            "names landmarks, products, artworks; filters explicit). Returns BEST MATCHES with confidence, then "
-            "a few hits per engine. Sends the image to the chosen sites. ~10-40 s; cached 3 days."),
+            "Reverse image search across six free engines in parallel: saucenao (Pixiv/boorus: artist, source, "
+            "characters; needs the user's free key), iqdb (boorus, with tags), ascii2d (Pixiv/X originals), "
+            "tracemoe (anime frame -> title, episode, time), yandex (pages with the photo; people, faces), "
+            "ehentai (galleries with this exact file), lens (Google: names landmarks, products, artworks; "
+            "filters explicit images). Returns BEST MATCHES with confidence, then a few hits per engine. Sends "
+            "the image to the chosen sites. ~10-40 s; cached 3 days."),
         "annotations": _WEB,
         "inputSchema": {"type": "object", "properties": {
             "image": _IMG,
@@ -108,7 +107,7 @@ TOOLS = [
         "title": "Check a caption against the image",
         "description": (
             "Check a caption or claim (yours or another AI's) against the pixels with the local model. Returns "
-            "CORRECT / WRONG / OMITTED, naming left-out mature detail and hallucinations."),
+            "CORRECT / WRONG / OMITTED, naming left-out detail and hallucinations."),
         "annotations": _LOCAL,
         "inputSchema": {"type": "object", "properties": {
             "image": _IMG, "claim": {"type": "string"}, "format": _FORMAT}, "required": ["image", "claim"]},
@@ -231,13 +230,16 @@ def handle(req: dict) -> dict | None:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": MCP_NAME, "version": __version__},
                 "instructions": (
-                    "Vision for AIs without (good) vision, uncensored, mostly local. Start with vision_identify "
-                    "for any image: who/what it is, source, description, tags in one call. Then: "
-                    "vision_describe for a full or targeted reading (ocr, questions), vision_tags for Danbooru "
-                    "tags and character names, vision_search for artist/source/anime episode, vision_verify to "
-                    "check a caption, vision_batch for whole folders. Images can be paths, URLs, 'clipboard' or "
-                    "'screen'. Answers are cached per image. For UI screenshots and small text your own vision, "
-                    "if you have it, comes first."),
+                    "Local vision on the user's GPU, on demand: use these tools when your own vision is "
+                    "unavailable, when the provider declined or softened the content, or when the task needs "
+                    "booru tags, character names, artist/source, an anime episode or a folder captioned. For "
+                    "ordinary images you can see, read them yourself first; for UI screenshots, small print and "
+                    "technical judgement your own reading is stronger and faster. vision_identify: who/what, "
+                    "source, description and tags in one call. vision_describe: full or targeted reading (ocr, "
+                    "questions). vision_tags: Danbooru tags and character names. vision_search: artist, source, "
+                    "episode across six engines. vision_verify: check a caption. vision_batch: whole folders. "
+                    "Images can be paths, URLs, 'clipboard' or 'screen'. Answers are cached per image."),
+
             }
         elif method == "ping":
             result = {}

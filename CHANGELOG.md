@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.8.0 — 2026-12-13
+
+Local vision is opt-in for Hermes image input, and nothing sits in VRAM from
+logon.
+
+**Changed**
+- **`install` no longer points Hermes `auxiliary.vision` at the local model.**
+  An explicit auxiliary backend makes Hermes route every attached image
+  through it and hand the main model a text description instead of the pixels
+  (`agent/image_routing.py`), which replaces a frontier model's own, stronger
+  and faster vision for screenshots, small print and ordinary photos. The
+  default leaves every profile on its provider; the MCP tools and the CLI keep
+  serving local vision on demand. `install --wire-hermes` (or
+  `configure --profiles NAME,NAME|all`) opts in, `restore` undoes it, and an
+  upgrade from 0.7.0 unwires what earlier installs had wired.
+- **No autostart shortcut by default.** The server starts on the first call
+  and its weights leave VRAM after 10 idle minutes; `install --autostart`
+  keeps the logon shortcut for those who want it. A resident model holds the
+  GPU while loaded, which can disturb desktop capture (computer-use).
+- `status` and `doctor` say which route each profile uses, flag opt-in wiring
+  with its trade-off, and report the autostart state.
+- MCP tool descriptions, the server instructions and the installed skill put
+  the model's own reading first and scope the tools to what they add: content
+  a provider declined or softened, booru tags and character names,
+  reverse-search sourcing, folder captioning. Wording only — prompts, tools and
+  answers are unchanged.
+
+**Tests**
+- New: opt-in default (a 0.7 record counts as off), `configure` refusing
+  without opt-in, the install flag matrix, `unwire`, and a skill/MCP wording
+  guard. 75 tests pass.
+
 ## 0.7.0 — 2026-12-11
 
 AI-first: fewer calls, shorter answers, faster repeats.

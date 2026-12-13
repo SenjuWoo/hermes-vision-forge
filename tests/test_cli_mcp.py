@@ -29,6 +29,14 @@ class Cli(unittest.TestCase):
         r = cli("install", "--dry-run")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("quant", r.stdout.lower())
+        # 0.8.0: Hermes wiring and autostart are opt-in, and the plan says so
+        self.assertIn("leave Hermes auxiliary.vision on your provider", r.stdout)
+        self.assertIn("autostart off", r.stdout)
+        r = cli("install", "--dry-run", "--wire-hermes", "--autostart")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Hermes profile(s) (opt-in)", r.stdout)
+        self.assertIn("autostart on", r.stdout)
+
 
     def test_describe_missing_file_fails_cleanly(self):
         env_note = "HERMES_VISION_NO_AUTOSTART"

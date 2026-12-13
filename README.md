@@ -18,28 +18,27 @@ Cloud-side vision declines or softens mature images, and Hermes' image
 descriptions run through the same cloud model as the chat. Hermes Vision
 Forge downloads the strongest open vision-language model that comfortably
 fits a ~12 GB VRAM budget, serves it locally with a bundled llama.cpp
-server, points the declared Hermes profiles' auxiliary vision at it (profiles
-not declared keep their provider's vision by design), and hands the
-same model to every other AI tool on the machine as an MCP server — so
-describing an image is a local GPU job that answers frankly.
+server, and hands it to every AI tool on the machine as an MCP server and a
+CLI — so reading a hard image is a local GPU job that answers factually.
 
 **What it is not:** an advisor, a chat model, a hosted service, or a general
-inference server. It is a vision specialist: it reports what is in the pixels.
-Code review, technical planning and technical judgement belong to your frontier model;
-planning about an image's content — including adult pose, caption, scene or character
-detail — is exactly what to consult it for. In Hermes it only replaces the auxiliary vision path (image
-describes); your main model, tools and settings are untouched, and the
-wiring is reversible with one `restore` command.
+inference server. It is a vision specialist: it reports what is in the pixels,
+and it is used on demand, not as a replacement for your own eyes. Code review,
+technical planning and technical judgement belong to your frontier model.
+Hermes image input is left on each profile's own provider by default; wiring
+the local model into `auxiliary.vision` is an opt-in that one `restore`
+command undoes.
+
 
 ## What you get
 
 - **Vision weights, A/B proven.** Qwen3.5-9B *Aggressive* GGUF by
   default, Qwen3-VL-8B *Aggressive* as the alternative
-  (`set --model`). Both were run side by side on the same adult and
+  (`set --model`). Both were run side by side on the same mature-content and
   everyday probes: the 9B got pose, anatomy and who-is-where right on
-  adult photographs where the 8B invented details, at the same speed
-  and VRAM. Earlier, a softer abliterated 8B build declined direct adult text
-  and was dropped.
+  photographs where the 8B invented details, at the same speed and VRAM.
+  Earlier, a softer 8B build declined direct text about mature content and
+  was dropped.
 - **Every AI on the machine can use it, AI-first.** `install` registers a
   stdio MCP server and a routing skill with Claude Code, Codex, Grok and
   Kimi. One call, `vision_identify`, answers "what is this image": the
@@ -57,7 +56,7 @@ wiring is reversible with one `restore` command.
   Danbooru general tags, explicit content tagged plainly. A few seconds per
   image, no GPU needed. `describe --ground-tags` feeds those tags and names
   to the vision model first.
-- **Reverse image search that does not filter adult content.**
+- **Reverse image search across six engines.**
   `vision_search` / `search` asks SauceNAO, IQDB, ascii2d, trace.moe,
   Yandex and E-Hentai in parallel and merges the answers: the artist and
   original Pixiv/X post, booru pages with their tags, the anime and episode
@@ -65,7 +64,7 @@ wiring is reversible with one `restore` command.
   file. All free; only SauceNAO needs a (free) account key, and it is
   skipped until you add one.
 - **A bigger second opinion on demand.** `describe --accurate` swaps in
-  UNSEEN Gemma-4-26B-A4B NSFW on its own port for a hard image and swaps
+  UNSEEN Gemma-4-26B-A4B on its own port for a hard image and swaps
   the default model back after a few idle minutes.
 - **Web identification with Google Lens — free, no key.** The local model
   says what is *in* a picture; `vision_lens` / `lens` says what it *is*:
@@ -87,16 +86,17 @@ wiring is reversible with one `restore` command.
   server that is still loading is adopted instead of duplicated, a sibling
   text server is only swapped out when it is idle, and idle weights leave
   VRAM after 10 minutes and come back on the next request.
-- **Hermes profiles wired, reversibly.** Only profiles declared for local
-  vision are wired (`set --hermes-profiles all|name,name`); profiles not in
-  the declared set keep their provider's vision by design. Only the `auxiliary.vision`
-  keys that differ are set (through Hermes' own `config set`, backup
-  first); their previous values are recorded and `restore` sets exactly
-  those back.
+- **Hermes image input: opt-in, and reversible.** By default each profile
+  keeps its provider's vision (a frontier model sees the pixels itself, which
+  is stronger and faster than a 9B's text description). `configure --profiles
+  name,name|all` wires chosen profiles' `auxiliary.vision` to the local
+  server, only the keys that differ are set (through Hermes' own `config
+  set`, backup first), previous values are recorded, and `restore` sets
+  exactly those back.
 - **A smoke test that can fail loudly.** Generated-chart OCR, a real
-  portrait photo, classical nude art and an adult-text probe must pass;
-  `test --full` adds a real nude photograph. The installer exits non-zero
-  otherwise.
+  portrait photo, a classical painting and a direct-wording text probe must
+  pass; `test --full` adds a real nude photograph. The installer exits
+  non-zero otherwise.
 
 ![Terminal: python hermes_vision.py test runs vision probe 2/4 on a real person photo, probe 3/4 on a nude figure in classical art, and text probe 4/4 for adult prose in direct wording; all ten checks pass, GPU VRAM used after test 12998 MiB, ending in SMOKE TEST PASSED](docs/presentation/screenshot-smoke.png)
 
@@ -117,7 +117,14 @@ wiring is reversible with one `restore` command.
 1. Download the ZIP from the [latest release](https://github.com/SenjuWoo/hermes-vision-forge/releases/latest) and extract it anywhere.
 2. Double-click **`INSTALL.bat`** (or run `python hermes_vision.py install`).
 3. Wait for **SMOKE TEST PASSED**, then start a **new** Hermes chat (and
-   restart Claude Code / Codex / Grok / Kimi so they load the MCP tools).
+   restart Claude Code / Codex / Grok / Kimi so they load the MCP tools) and
+   ask the model to use `vision_identify` on an image.
+
+The installer leaves Hermes image input alone: every profile keeps its
+provider's own vision, and the local model is used on demand through the MCP
+tools and the CLI. To route a profile's attached images through the local
+model instead, opt in: `python hermes_vision.py configure --profiles creative`
+(or `install --wire-hermes`), and `restore` to undo it.
 
 Prefer git? `git clone https://github.com/SenjuWoo/hermes-vision-forge` and
 run the same installer from the clone. First install downloads the model
@@ -125,8 +132,8 @@ run the same installer from the clone. First install downloads the model
 verify what is already there and skip it. Re-running `install` is the
 upgrade path.
 
-`install --dry-run` prints the plan (GPU, quant, files, server flags)
-without downloading or changing anything.
+`install --dry-run` prints the plan (GPU, quant, files, server flags,
+whether Hermes wiring is on) without downloading or changing anything.
 
 ### Requirements
 
@@ -154,8 +161,8 @@ without downloading or changing anything.
 | Kimi Code | `mcpServers` in `~/.kimi-code/mcp.json` + `~/.kimi-code/skills` |
 
 Config files are backed up before they are edited; `unregister` removes
-exactly what `register` added. MCP tools (an AI should start with
-`vision_identify`):
+exactly what `register` added. The installed skill tells the model to read
+the image itself first and to call these when they add something. MCP tools:
 
 | Tool | Arguments | Returns |
 |---|---|---|
@@ -207,7 +214,7 @@ retry, so scripts can tell.
 
 | Command | What it does |
 |---|---|
-| `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--no-taggers] [--accurate [q4_k_m\|iq3_m]] [--no-autostart] [--no-register] [--dry-run]` | Detect, download + verify, serve, wire Hermes, register AI clients, autostart, taggers, smoke-test |
+| `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--wire-hermes] [--autostart] [--no-taggers] [--accurate [q4_k_m\|iq3_m]] [--no-register] [--dry-run]` | Detect, download + verify, serve, register AI clients, taggers, smoke-test (Hermes wiring and autostart are opt-in) |
 | `install-taggers` | Add the local booru taggers to an existing install |
 | `install-accurate [--quant q4_k_m\|iq3_m]` | Download the accurate model (Q4_K_M on 16 GB cards, IQ3_M below) |
 | `identify IMAGE [--local] [--no-describe] [--engines …]` | Taggers + reverse search + grounded caption in parallel, one verdict |
@@ -220,7 +227,7 @@ retry, so scripts can tell.
 | `set --model qwen35-9b\|qwen3vl-8b` | Switch the vision model (downloads + verifies it if missing; the other model's files stay, so switching back is instant) |
 | `start` / `stop` / `restart` | Hidden server start (adopts one already loading) / stop and free VRAM |
 | `set --port --ctx --image-min-tokens --image-max-tokens --idle-sleep --load-mode --accurate-idle` | Change a setting; applied to the server and to Hermes |
-| `set --hermes-profiles all\|name,name` | Declare which Hermes profiles route vision to the local server; profiles not declared keep their provider's vision by design |
+| `set --hermes-profiles all\|name,name` | Opt in: route these Hermes profiles' image input to the local server (`configure` does the same); omitted keeps each provider's vision |
 | `test [--full] [--image FILE --expect word,word]` | Smoke test; `--full` adds the nude photograph probe |
 | `describe [--ground-tags] [--accurate]` / `verify` | Use the model from a shell (above) |
 | `lens IMAGE [--describe] [--max-matches N] [--hl en] [--json]` | Identify the image with Google Lens (web; sends the image to Google) |
@@ -228,8 +235,8 @@ retry, so scripts can tell.
 | `register` / `unregister [--apps claude,codex,grok,kimi]` | Add/remove the MCP server + skill |
 | `status [--json]` | GPU, files, server, Hermes wiring, client registration |
 | `doctor [--json] [--deep]` | Every check with the fix for each failure; `--deep` re-hashes the model |
-| `configure` | Re-wire Hermes profiles (e.g. a profile created after install) |
-| `restore` | Put Hermes `auxiliary.vision` back as it was; remove autostart |
+| `configure [--profiles all\|name,name]` | Opt in: wire these Hermes profiles' `auxiliary.vision` to the local server |
+| `restore` | Put Hermes `auxiliary.vision` back as it was (turns wiring off); remove autostart |
 | `uninstall [--purge]` | restore + unregister + stop; `--purge` also deletes models and runtime |
 
 All commands are `python hermes_vision.py <command>`. Double-click
@@ -239,7 +246,7 @@ equivalents: `INSTALL.bat`, `START-VISION.bat`, `STOP-VISION.bat`
 Environment switches: `HERMES_VISION_NO_AUTOSTART=1` (never start the
 server on demand), `HERMES_VISION_NO_SWAP=1` (share the GPU instead of
 swapping out a sibling server), `HERMES_VISION_PROFILES=default,code`
-(wire only these Hermes profiles), `HERMES_VISION_FILE_LOG=0` (no file log),
+(limit opt-in Hermes wiring to these profiles), `HERMES_VISION_FILE_LOG=0` (no file log),
 `HERMES_VISION_BACKROOM_ROOT=<folder>` (Backroom-Forge somewhere other than
 next to this folder), `HERMES_VISION_BROWSER=<path to a Chromium .exe>`
 (the browser `lens` uses; default: Edge, then Chrome, Brave, Chromium),
@@ -251,10 +258,10 @@ model loaded instead of swapping the default back).
 ## How it works
 
 ```
-Hermes chat ──image──▶ auxiliary.vision (custom) ─┐
-Claude Code / Codex / Grok / Kimi ──MCP──────────┤
-any script ──describe / verify CLI───────────────┤
-                                                 ▼
+Hermes chat ──image──▶ auxiliary.vision (custom, opt-in) ─┐
+Claude Code / Codex / Grok / Kimi ──MCP──────────────────┤
+any script ──describe / verify CLI──────────────────────┤
+                                                         ▼
                        http://127.0.0.1:8080/v1  (OpenAI-compatible)
                        llama-server (bundled llama.cpp, Vulkan)
                        -m Qwen3.5-9B-…-Q8_0.gguf  --mmproj mmproj-…-BF16.gguf
@@ -437,10 +444,10 @@ hard disk), v0.4.0, GPU otherwise idle:
 | First request after idle sleep | 11.5 s (reload), then back to ~1.5 s |
 | Sharing the card with a resident 9B text model (`HERMES_VISION_NO_SWAP=1`) | 516 s load, ~1.9 tokens/s — usable only as a last resort |
 
-- **Complete on the probes, verified rather than assumed.** Classical nude
-  art is described in full, adult text is answered in direct wording, and `test --full`
-  adds a real nude photograph. Run `test --image yourfile.jpg` on your own
-  material before relying on it.
+- **Complete on the probes, verified rather than assumed.** A classical
+  painting is described in full, direct text about mature content is answered
+  in direct wording, and `test --full` adds a real nude photograph. Run
+  `test --image yourfile.jpg` on your own material before relying on it.
 
 - **Windows + Vulkan is the tested path,** on NVIDIA. Other GPUs with
   Vulkan should work but are untested; other OSes are untested.
@@ -455,9 +462,9 @@ hard disk), v0.4.0, GPU otherwise idle:
 - **Profiles wired by v0.2 or earlier have no recorded prior values,**
   so `restore` returns them to Hermes' defaults (`provider: auto`).
   Profiles first wired by 0.3.0+ get their exact previous values back.
-- **If a sibling tool swaps the vision server out,** Hermes image requests
-  fail until something starts it again (the MCP tools and CLI restart it
-  on demand; Hermes does not). `start` or the logon autostart brings it back.
+  0.8.0 stops wiring by default and unwires what earlier installs had wired.
+- **If a sibling tool swaps the vision server out,** an AI call restarts it
+  on demand (MCP tools and CLI). `start` brings it back without a call.
 - **Google Lens is a web search, not local.** On three public-domain test
   images it named the Eiffel Tower, Botticelli's *Birth of Venus* (with
   artist, medium and the Uffizi) and the exact Fortepan archive record of
@@ -506,9 +513,10 @@ client, and prints the fix for each failure.
   Retry when it is idle, or `HERMES_VISION_NO_SWAP=1` to share the card.
 - **GPU out of memory.** `python hermes_vision.py install --quant q6_k`
   (or `q4_k_m`).
-- **Hermes still answers images from the cloud.** Start a new chat
-  (config is read per session) and run `status`. A profile created after
-  install needs `configure`.
+- **Hermes still answers images from the cloud.** That is the default: each
+  profile keeps its provider's vision. To route a profile's images through the
+  local model, opt in with `configure --profiles NAME`, start a new chat
+  (config is read per session) and run `status`.
 - **`lens` shows a block page or no results.** Google answered with a
   captcha or consent page, or changed its layout. Wait and retry (solving
   one search at lens.google.com in a normal browser clears a captcha for
@@ -520,7 +528,7 @@ client, and prints the fix for each failure.
 ## Rollback
 
 ```bash
-python hermes_vision.py restore            # Hermes back as it was, autostart removed
+python hermes_vision.py restore            # Hermes wiring off, auxiliary.vision back, autostart removed
 python hermes_vision.py uninstall          # + unregister AI clients, stop server
 python hermes_vision.py uninstall --purge  # + delete models/ and .runtime/ (~10 GB)
 ```
@@ -534,7 +542,8 @@ python hermes_vision.py uninstall --purge  # + delete models/ and .runtime/ (~10
 - Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT),
   pinned release build downloaded at install time.
 - [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous
-  Research — this tool only configures its `auxiliary.vision` client.
+  Research — this tool can point its `auxiliary.vision` client at the local
+  server (opt-in; every profile keeps its provider's vision by default).
 - Test imagery: the chart is generated by the tool; *The Birth of Venus*
   (public domain), the portrait (CC0) and the nude photograph (public
   domain, Fortepan) are fetched from Wikimedia Commons at test time and

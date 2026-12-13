@@ -362,7 +362,8 @@ class Regressions(unittest.TestCase):
                     raise RuntimeError("hermes config set failed")
                 vis["a"][key.rsplit(".", 1)[1]] = value
             p(hermes, "config_set", fail_b)
-            rec = dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1")
+            rec = dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1", hermes_wiring="on")
+
             with self.assertRaises(RuntimeError):
                 hermes.configure(rec)
             prior = json.loads((Path(td) / "prior.json").read_text(encoding="utf-8"))
@@ -507,7 +508,9 @@ class DeclaredProfiles(unittest.TestCase):
     def test_configure_wires_only_the_declared_set_and_unwires_the_rest(self):
         with tempfile.TemporaryDirectory() as td:
             p, sets = Patch(self), []
-            rec = dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1", hermes_profiles=["creative"])
+            rec = dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1", hermes_profiles=["creative"],
+                       hermes_wiring="on")
+
             want = hermes.desired(rec)
             vis = {"creative": {"provider": "auto"}, "code": dict(want)}  # code was wired by an old install
             cfgs = []
@@ -533,5 +536,80 @@ class DeclaredProfiles(unittest.TestCase):
             self.assertFalse(rep["code"]["declared"])
 
 
+class WiringOptIn(unittest.TestCase):
+    """Lesson (2026-12-13): local vision must never be forced as Hermes `auxiliary.vision`.
+    An explicit auxiliary backend hands the main model a text description instead of the
+    pixels (agent/image_routing.py), so the default is the provider's own vision."""
+
+    def test_missing_key_counts_as_off(self):
+        self.assertEqual(hermes.wiring_mode(dict(common.DEFAULTS)), "off")  # a 0.7 record
+        self.assertEqual(hermes.wiring_mode(dict(common.DEFAULTS, hermes_wiring="on")), "on")
+        self.assertFalse(hermes.wiring_enabled(dict(common.DEFAULTS, hermes_wiring="off")))
+
+    def test_configure_refuses_without_opt_in(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Patch(self)
+            cfg = Path(td) / "a" / "config.yaml"
+            cfg.parent.mkdir()
+            cfg.write_text("x: 1\n", encoding="utf-8")
+            p(hermes, "profiles", lambda: [("a", cfg)])
+            p(hermes, "read_vision", lambda c: {"provider": "auto"})
+            p(hermes, "config_set", lambda c, k, v: self.fail("wrote auxiliary.vision without opt-in"))
+            with self.assertRaises(RuntimeError) as e:
+                hermes.configure(dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1"))
+            self.assertIn("opt-in", str(e.exception))
+
+    def test_install_flag_matrix(self):
+        import argparse
+        from hvforge.cli import _wiring_choice
+        ns = lambda **kw: argparse.Namespace(**kw)  # noqa: E731
+        old, on = dict(common.DEFAULTS), dict(common.DEFAULTS, hermes_wiring="on")
+        self.assertEqual(_wiring_choice(old, ns()), "off")  # upgrade from 0.7 stops forcing it
+        self.assertEqual(_wiring_choice(on, ns()), "on")  # an earlier opt-in is kept
+        self.assertEqual(_wiring_choice(old, ns(wire_hermes=True)), "on")
+        self.assertEqual(_wiring_choice(on, ns(no_wire_hermes=True)), "off")
+        self.assertEqual(_wiring_choice(old, ns(hermes_profiles="all")), "on")
+        self.assertEqual(_wiring_choice(on, ns(wire_hermes=True, no_wire_hermes=True)), "on")
+
+    def test_unwire_restores_and_turns_off(self):
+        with tempfile.TemporaryDirectory() as td:
+            p, sets = Patch(self), []
+            cfg = Path(td) / "a" / "config.yaml"
+            cfg.parent.mkdir()
+            cfg.write_text("x: 1\n", encoding="utf-8")
+            prior = Path(td) / "prior.json"
+            prior.write_text(json.dumps({"a": {"provider": "openrouter"}}), encoding="utf-8")
+            rec = dict(common.DEFAULTS, base_url="http://127.0.0.1:8080/v1", hermes_wiring="on")
+            p(hermes, "HERMES_PRIOR_PATH", prior)
+            p(hermes, "profiles", lambda: [("a", cfg)])
+            p(hermes, "read_vision", lambda c: hermes.desired(rec))
+            p(hermes, "config_set", lambda c, k, v: sets.append((k, v)))
+            hermes.unwire(rec)
+            self.assertEqual(rec["hermes_wiring"], "off")
+            self.assertIn(("auxiliary.vision.provider", "openrouter"), sets)
+
+    def test_skill_and_mcp_put_own_vision_first(self):
+        skill = (common.ROOT / "skills" / "hermes-vision" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Read the image yourself first", skill)
+        for word in ("uncensored", "START HERE", "instead of guessing"):
+            self.assertNotIn(word, skill)
+        from hvforge import mcp
+        init = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        text = json.dumps(mcp.TOOLS) + (init or {}).get("result", {}).get("instructions", "")
+        self.assertIn("read them yourself first", text)
+        for word in ("uncensored", "START HERE", "described plainly"):
+            self.assertNotIn(word, text)
+
+
+    def test_aggregator_entry_is_not_missing_registration(self):
+        """A client whose MCP goes through a toolbox aggregator (uabs-toolbox)
+        reaches these tools; doctor must not tell the user to register twice."""
+        agg = {"toolbox": {"command": r"C:\Users\x\.local\bin\uabs-toolbox.exe", "args": []},
+               "context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}}
+        self.assertEqual(register._aggregator_names(agg), ["toolbox"])
+        self.assertEqual(register._aggregator_names({"other": {"command": "x"}}), [])
+
+
 if __name__ == "__main__":
     unittest.main()
+

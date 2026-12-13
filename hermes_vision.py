@@ -4,7 +4,7 @@ Qwen3-VL-8B Aggressive GGUF on a bundled llama.cpp server) for Hermes Agent and 
 MCP- or shell-capable AI tool. Stdlib only, Python 3.10+, Windows-first.
 
     python hermes_vision.py install      # everything, end to end
-    python hermes_vision.py describe IMG # frank description from any shell
+    python hermes_vision.py describe IMG # full description from any shell
     python hermes_vision.py mcp          # stdio MCP server for AI clients
     python hermes_vision.py doctor       # what is wrong and how to fix it
 

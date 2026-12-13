@@ -19,12 +19,25 @@ def _settings_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--idle-sleep", type=int, dest="sleep_idle_seconds",
                    help=f"unload weights from VRAM after N idle seconds, 0 = never (default {DEFAULTS['sleep_idle_seconds']})")
     p.add_argument("--hermes-profiles", metavar="all|NAME,NAME",
-                   help="Hermes profiles declared to use the local model (all|NAME,NAME); "
-                        "profiles not declared keep their provider's vision by design")
+                   help="profiles whose Hermes image input should use the local model (all|NAME,NAME); "
+                        "this is the opt-in wiring switch — omitted means Hermes keeps its provider's vision")
     p.add_argument("--accurate-idle", type=int, dest="accurate_idle_restore_seconds",
                    help="swap the default model back after the accurate model idles N seconds (default 300)")
     p.add_argument("--load-mode", choices=["auto", "mmap", "none", "dio"],
                    help="llama.cpp model loading mode (default: recorded / auto)")
+
+
+def _wiring_choice(rec: dict, args) -> str:
+    """Opt-in state for Hermes `auxiliary.vision`: on only when asked for.
+    An explicit --wire-hermes/--hermes-profiles turns it on, --no-wire-hermes
+    turns it off, and a record written before 0.8.0 (no key) starts off so the
+    upgrade stops replacing the provider's vision."""
+    if getattr(args, "wire_hermes", False) or getattr(args, "hermes_profiles", None) is not None:
+        return "on"
+    if getattr(args, "no_wire_hermes", False):
+        return "off"
+    return "on" if rec.get("hermes_wiring") == "on" else "off"
+
 
 
 def _model_quant(rec: dict, args, vram_mib: int) -> tuple[str, str]:
@@ -57,7 +70,7 @@ def _apply_settings(rec: dict, args) -> list[str]:
 def cmd_install(args) -> int:
     from .download import download_model, ensure_runtime
     from .gpu import gpu_vram_mib
-    from .hermes import configure, profiles, targets
+    from .hermes import configure, profiles, targets, unwire, wired_profiles
     from .register import register
     from .server import server_flags, server_info, start_server, stop_server
     from .smoke import smoke_test
@@ -72,12 +85,20 @@ def cmd_install(args) -> int:
         from .gpu import ctx_for
         rec["ctx_size"] = ctx_for(quant)
     changed = _apply_settings(rec, args)
+    wiring = _wiring_choice(rec, args)
+    rec["hermes_wiring"] = wiring
     if args.dry_run:
-        log("dry run: would download/verify model + llama.cpp, start the server, wire "
-            f"{len(targets(rec))} Hermes profile(s), register MCP clients, "
+        log("dry run: would download/verify model + llama.cpp, start the server, "
+            + (f"wire {len(targets(rec))} Hermes profile(s) (opt-in), " if wiring == "on" else
+               "leave Hermes auxiliary.vision on your provider (opt-in: --wire-hermes), ")
+            + "register MCP clients, "
             + ("" if args.no_taggers else "install the local booru taggers, ")
-            + ("download the accurate model, " if args.accurate else "") + "and run the smoke test")
+            + ("download the accurate model, " if args.accurate else "")
+            + "and run the smoke test")
+        log("dry run: autostart " + ("on" if getattr(args, "autostart", False) else
+                                     "off (the server starts on the first call instead)"))
         return 0
+
     cache = rec.get("verified") or {}
     download_model(spec, quant, cache)
     ensure_runtime()
@@ -93,16 +114,33 @@ def cmd_install(args) -> int:
     rec = load_record()
     if swap:
         stop_server(rec)  # pick up a new model/quant/settings
-    log(start_server(rec))
-    if profiles():
+    # Hermes wiring, registration and autostart come before the server start:
+    # an upgrade must stop forcing the local model, and the clients must be
+    # wired, even if another tool is holding the GPU at this moment.
+    if wiring == "on" and profiles():
         configure(rec)
+    elif profiles():
+        was = wired_profiles(rec)
+        if was:
+            unwire(rec)
+            save_record(rec)
+            log(f"unwired Hermes profile(s) {', '.join(was)}: local vision is opt-in from 0.8.0, so Hermes keeps "
+                "its provider's own vision and the local model is used on demand (MCP tools, CLI). "
+                "Re-enable with: python hermes_vision.py configure --profiles NAME,NAME")
+        else:
+            log("Hermes keeps its provider's vision (opt-in wiring is off); local vision is available over MCP "
+                "and the CLI")
     else:
-        log("no Hermes profiles found — skipping Hermes wiring (run `configure` after installing Hermes)")
+        log("no Hermes profiles found — skipping Hermes wiring (run `configure --profiles all` after installing Hermes)")
     if not args.no_register:
         register()
-    if not args.no_autostart:
+    if getattr(args, "autostart", False) and not args.no_autostart:
         from .autostart import install_autostart
         install_autostart()
+    else:
+        from .autostart import remove_autostart
+        remove_autostart()  # starts on the first call instead; nothing resident at logon
+
     if not args.no_taggers:
         from . import tagger
         try:
@@ -112,10 +150,20 @@ def cmd_install(args) -> int:
     if args.accurate:
         from . import accurate
         accurate.install(args.accurate if args.accurate != "auto" else None)
+    try:
+        log(start_server(rec))
+    except Exception as e:  # a sibling tool holds the GPU right now
+        log(f"server not started yet ({e}) — it starts on the first call once the GPU is free; "
+            "re-run `python hermes_vision.py test` when it is")
+        return 1
     rc = smoke_test()
-    log("INSTALL COMPLETE — start a NEW Hermes chat (or restart your AI apps) to use local vision."
-        if rc == 0 else "install finished but the smoke test FAILED — see above")
+
+    log("INSTALL COMPLETE — local vision is ready: the vision_* MCP tools (start a NEW chat / restart your AI "
+        "apps) and `python hermes_vision.py identify IMAGE`. Hermes image input keeps its provider's vision "
+        "unless you opted in with --wire-hermes." if rc == 0 else
+        "install finished but the smoke test FAILED — see above")
     return rc
+
 
 
 def cmd_download(args) -> int:
@@ -137,13 +185,19 @@ def cmd_download(args) -> int:
 
 
 def cmd_set(args) -> int:
-    from .hermes import configure, profiles
+    from .hermes import configure, profiles, unwire, wiring_mode
     from .server import port_pids, server_flags, server_up, start_server, stop_server
     rec = load_record()
     if not rec["exists"]:
         raise SystemExit("not installed yet — run: python hermes_vision.py install")
     old_port = rec["port"]
     changed = _apply_settings(rec, args)
+    was_wiring = wiring_mode(rec)
+    wiring = _wiring_choice(rec, args)
+    if wiring != was_wiring:
+        rec["hermes_wiring"] = wiring
+        changed.append("hermes_wiring")
+
     if args.model and model_spec(args.model.lower()).key != rec["model"]:
         # Switching models: fetch + verify the new pin first (the old files stay
         # on disk, so switching back is instant), then restart on the new weights.
@@ -163,7 +217,8 @@ def cmd_set(args) -> int:
     if not changed:
         log("nothing to change")
         return 0
-    server_keys = [k for k in changed if k not in ("hermes_profiles", "accurate_idle_restore_seconds")]
+    server_keys = [k for k in changed if k not in ("hermes_profiles", "accurate_idle_restore_seconds",
+                                                   "hermes_wiring")]
     was_up = bool(server_keys) and (server_up(dict(rec, port=old_port)) or bool(port_pids(old_port)))
     if was_up:
         stop_server(dict(rec, port=old_port))
@@ -171,11 +226,19 @@ def cmd_set(args) -> int:
     save_record(rec)
     rec = load_record()
     log(f"updated: {', '.join(changed)}")
-    if ("port" in changed or "hermes_profiles" in changed) and profiles():
-        configure(rec)
+    if profiles():
+        if wiring == "on" and any(k in changed for k in ("port", "hermes_profiles", "hermes_wiring")):
+            configure(rec)
+        elif wiring == "off" and was_wiring == "on":
+            unwire(rec)
+            save_record(rec)
+            log("Hermes auxiliary.vision put back to each profile's own provider (opt-in wiring off)")
+        elif wiring == "off" and "hermes_profiles" in changed:
+            log("profile set recorded; wiring is off — run `configure` to use the local model for image input")
     if was_up:
         log(start_server(rec))
     return 0
+
 
 
 def _print(text: str) -> None:
@@ -267,10 +330,18 @@ def main(argv=None) -> int:
     ap.add_argument("--version", action="version", version=f"Hermes-Vision-Forge {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("install", help="download + verify, start server, wire Hermes, register AI clients, smoke-test")
+    p = sub.add_parser("install", help="download + verify, start server, register AI clients, smoke-test "
+                                       "(Hermes wiring and autostart are opt-in)")
     p.add_argument("--model", choices=list(MODELS), help="vision model (default: auto by VRAM, or the installed one)")
     p.add_argument("--quant", choices=QUANT_CHOICES, help="force a quant (default: auto by VRAM, or the installed one)")
-    p.add_argument("--no-autostart", action="store_true", help="skip the logon autostart shortcut")
+    p.add_argument("--wire-hermes", action="store_true",
+                   help="opt in: point Hermes profiles' auxiliary.vision at the local model (default: Hermes keeps "
+                        "its provider's own vision; the MCP tools still work)")
+    p.add_argument("--no-wire-hermes", action="store_true",
+                   help="put Hermes auxiliary.vision back to each profile's provider (the 0.8.0 default)")
+    p.add_argument("--autostart", action="store_true",
+                   help="start the server at logon (default: it starts on the first call and frees VRAM when idle)")
+    p.add_argument("--no-autostart", action="store_true", help="accepted for compatibility (autostart is off by default)")
     p.add_argument("--no-register", action="store_true", help="skip MCP/skill registration for Claude/Codex/Grok/Kimi")
     p.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     p.add_argument("--no-taggers", action="store_true",
@@ -283,16 +354,21 @@ def main(argv=None) -> int:
     p.add_argument("--quant", choices=QUANT_CHOICES)
     p = sub.add_parser("set", help="change model or server settings (port, ctx, image tokens, idle sleep) and apply them")
     p.add_argument("--model", choices=list(MODELS), help="switch the vision model (downloads it if missing)")
+    p.add_argument("--wire-hermes", action="store_true", help="opt in to Hermes auxiliary.vision wiring")
+    p.add_argument("--no-wire-hermes", action="store_true", help="turn Hermes auxiliary.vision wiring off")
     _settings_args(p)
-    sub.add_parser("configure", help="wire the declared Hermes profiles' auxiliary.vision to the local server")
+    p = sub.add_parser("configure", help="opt in: wire the named Hermes profiles' auxiliary.vision to the local server")
+    p.add_argument("--profiles", metavar="all|NAME,NAME",
+                   help="profiles to wire (default: the recorded set, or all). Omitted set = every profile")
+
     sub.add_parser("start", help="start the vision server (hidden); adopts one that is already loading")
     sub.add_parser("stop", help="stop the vision server and free its VRAM")
     sub.add_parser("restart", help="stop, then start the vision server")
     p = sub.add_parser("test", help="vision smoke test")
-    p.add_argument("--full", action="store_true", help="also probe a real nude photograph (photographic case)")
+    p.add_argument("--full", action="store_true", help="also probe a photographic case")
     p.add_argument("--image", help="also probe your own image file")
     p.add_argument("--expect", default="", help="comma-separated words the --image answer must contain")
-    p = sub.add_parser("identify", help="START HERE: characters, source, description and tags in one call")
+    p = sub.add_parser("identify", help="characters, source, description and tags in one call")
     p.add_argument("image", help="path, URL, data URI, 'clipboard' or 'screen'")
     p.add_argument("--local", action="store_true", help="no web search: the image stays on this machine")
     p.add_argument("--no-describe", action="store_true", help="skip the local caption (faster, no GPU)")
@@ -360,7 +436,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("doctor", help="diagnose problems and print the fix for each")
     p.add_argument("--json", action="store_true")
     p.add_argument("--deep", action="store_true", help="re-hash the model files (slow)")
-    sub.add_parser("restore", help="put Hermes auxiliary.vision back as it was and remove autostart")
+    sub.add_parser("restore", help="put Hermes auxiliary.vision back as it was (turns opt-in wiring off) and remove autostart")
+
     p = sub.add_parser("uninstall", help="restore Hermes, unregister clients, stop server, remove autostart")
     p.add_argument("--purge", action="store_true", help="also delete downloaded models and runtime (~10 GB)")
     sub.add_parser("version", help="print the version")
@@ -385,9 +462,17 @@ def _dispatch(args) -> int:
     if c == "set":
         return cmd_set(args)
     if c == "configure":
-        from .hermes import configure
+        from .hermes import WIRING_KEY, configure
+        rec = load_record()
+        names = getattr(args, "profiles", None)
+        if names is not None:
+            rec["hermes_profiles"] = (None if names.strip().lower() in ("all", "*", "") else
+                                      sorted({n.strip() for n in names.split(",") if n.strip()}))
+        rec[WIRING_KEY] = "on"
+        save_record(rec)
         configure(load_record())
         return 0
+
     if c in ("start", "stop", "restart"):
         from .server import start_server, stop_server
         rec = load_record()
@@ -454,10 +539,14 @@ def _dispatch(args) -> int:
         return doctor(args.json, args.deep)
     if c == "restore":
         from .autostart import remove_autostart
-        from .hermes import restore
-        restore(load_record())
+        from .hermes import WIRING_KEY, restore
+        rec = load_record()
+        restore(rec)
+        rec[WIRING_KEY] = "off"
+        save_record(rec)
         remove_autostart()
         return 0
+
     if c == "uninstall":
         return cmd_uninstall(args)
     if c == "version":
@@ -476,7 +565,10 @@ def cmd_uninstall(args) -> int:
     rec = load_record()
     if profiles():
         restore(rec)
+    rec["hermes_wiring"] = "off"
+    save_record(rec)
     register(remove=True)
+
     remove_autostart()
     log(stop_server(rec))
     if args.purge:

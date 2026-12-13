@@ -1,7 +1,12 @@
 """Hermes Agent wiring: point the declared profiles' `auxiliary.vision` at the
-local server (profiles outside the declared set keep their provider's vision
-by design; declare a set with `set --hermes-profiles`), and put it back
-exactly as it was.
+local server, and put it back exactly as it was.
+
+Off by default (0.8.0). An explicit `auxiliary.vision` backend makes Hermes
+route every attached image through it and hand the main model a text
+description instead of the pixels (agent/image_routing.py), so wiring this
+9B in for every profile replaces a frontier model's own, stronger vision with
+a local caption. The MCP tools and CLI serve local vision on demand; wiring is
+opt-in with `configure --profiles NAME,NAME|all` and reversible with `restore`.
 
 Writes go through `hermes config set` (Hermes validates keys and routes the
 api_key into the profile's .env). Reads parse config.yaml directly: one
@@ -30,6 +35,7 @@ VISION_KEYS = ("provider", "base_url", "model", "api_key", "timeout")
 HERMES_DEFAULTS = {"provider": "auto", "base_url": "", "model": "", "api_key": "", "timeout": "120"}
 BACKUP_SUFFIX = ".bak-hermesvision-"
 KEEP_BACKUPS = 2
+WIRING_KEY = "hermes_wiring"  # install record: "on" (opt-in) or "off"
 
 
 def hermes_root() -> Path:
@@ -172,6 +178,22 @@ def is_wired(cur: dict[str, str], rec: dict) -> bool:
             and cur.get("model") == MODEL_ALIAS)
 
 
+def wiring_mode(rec: dict) -> str:
+    """Install record's opt-in state for `auxiliary.vision`: "on" or "off".
+    Records written before 0.8.0 have no key; they count as "off" so an
+    upgrade stops replacing the provider's vision without being asked."""
+    return "on" if str(rec.get(WIRING_KEY) or "").lower() == "on" else "off"
+
+
+def wiring_enabled(rec: dict) -> bool:
+    return wiring_mode(rec) == "on"
+
+
+def wired_profiles(rec: dict) -> list[str]:
+    """Profiles whose auxiliary.vision currently points at this server."""
+    return [name for name, cfg in profiles() if is_wired(read_vision(cfg), rec)]
+
+
 def _diff(cur: dict[str, str], rec: dict) -> list[tuple[str, str]]:
     want = desired(rec)
     changes = []
@@ -213,10 +235,8 @@ def _parallel(fn, items):
 
 
 def declared(rec: dict) -> set[str] | None:
-    """Profiles the operator chose for local vision (`set --hermes-profiles`);
-    None = every profile. Local vision is the detailed reader for adult images;
-    profiles that mostly read UI, code or layout screenshots are better left
-    on their provider's (stronger) vision."""
+    """Profiles the operator chose for local image input (`configure --profiles`);
+    None = every profile (only consulted while opt-in wiring is on)."""
     names = rec.get("hermes_profiles")
     return set(names) if names else None
 
@@ -226,7 +246,13 @@ def targets(rec: dict) -> list[tuple[str, Path]]:
     return [p for p in profiles() if want is None or p[0] in want]
 
 
-def configure(rec: dict) -> list[dict]:
+def configure(rec: dict, force: bool = False) -> list[dict]:
+    if not (wiring_enabled(rec) or force):
+        raise RuntimeError(
+            "Hermes wiring is opt-in: it replaces the provider's own vision with this local model for every "
+            "attached image (the main model then reads a text description instead of the pixels). Use the MCP "
+            "tools or CLI for local vision, or enable wiring for chosen profiles with: "
+            "python hermes_vision.py configure --profiles NAME,NAME (or all)")
     found = targets(rec)
     # profiles taken out of the declared set: put back whatever we wired there
     extra = [p for p in profiles() if p not in found and is_wired(read_vision(p[1]), rec)]
@@ -283,6 +309,14 @@ def restore(rec: dict) -> list[str]:
     return _restore_items(rec, profiles())
 
 
+def unwire(rec: dict) -> list[str]:
+    """Turn opt-in wiring off and put every profile we wired back to its own
+    provider's vision. Used by an upgrade from a version that wired by default."""
+    notes = restore(rec)
+    rec[WIRING_KEY] = "off"
+    return notes
+
+
 def _restore_items(rec: dict, items: list[tuple[str, Path]]) -> list[str]:
     prior = read_json(HERMES_PRIOR_PATH, {}) or {}
 
@@ -325,5 +359,6 @@ def wiring_report(rec: dict) -> list[dict]:
         out.append({"profile": name, "declared": want is None or name in want,
                     "wired": is_wired(cur, rec), "provider": cur.get("provider", ""),
                     "base_url": cur.get("base_url", ""), "model": cur.get("model", ""),
-                    "image_input_mode": image_input_mode(cfg)})
+                    "image_input_mode": image_input_mode(cfg), "wiring": wiring_mode(rec)})
     return out
+

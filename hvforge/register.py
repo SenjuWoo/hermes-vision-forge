@@ -5,8 +5,8 @@ Client CLIs are used where they exist (`claude mcp add -s user`, `grok mcp
 add`) because those clients rewrite their own config files while running;
 the rest are edited in place after a timestamped backup. Every operation is
 idempotent: re-running updates a moved path and changes nothing otherwise.
-Hermes is not given the MCP: its own `auxiliary.vision` path (configure)
-already routes every Hermes image through this server.
+Hermes is not given the MCP by default: it reaches this server through the
+skill/CLI, or through opt-in `auxiliary.vision` wiring (`configure`).
 """
 from __future__ import annotations
 
@@ -209,6 +209,17 @@ def register(apps: set[str] | None = None, remove: bool = False) -> list[str]:
     return report
 
 
+def _aggregator_names(entries) -> list[str]:
+    """MCP servers that proxy other servers (an aggregator such as uabs-toolbox):
+    their command/args mention 'toolbox'. A client with one reaches this
+    server's tools through it, so a missing direct entry is not a defect."""
+    out = []
+    for name, ent in (entries or {}).items():
+        if "toolbox" in json.dumps(ent).lower():
+            out.append(name)
+    return out
+
+
 def registration_report() -> dict[str, str]:
     """Read-only: which clients have the MCP entry, pointing at this checkout."""
     out: dict[str, str] = {}
@@ -216,9 +227,12 @@ def registration_report() -> dict[str, str]:
     claude_json = home / ".claude.json"
     try:
         data = json.loads(claude_json.read_text(encoding="utf-8"))
-        ent = (data.get("mcpServers") or {}).get(MCP_NAME)
-        out["Claude Code"] = "registered" if ent and str(SCRIPT) in json.dumps(ent).replace("\\\\", "\\") else (
-            "stale path" if ent else "not registered")
+        servers = data.get("mcpServers") or {}
+        ent = servers.get(MCP_NAME)
+        agg = _aggregator_names(servers)
+        out["Claude Code"] = ("registered" if ent and str(SCRIPT) in json.dumps(ent).replace("\\\\", "\\") else
+                              "stale path" if ent else
+                              f"via {', '.join(agg)} (aggregator)" if agg else "not registered")
     except (OSError, ValueError):
         out["Claude Code"] = "unknown"
     for app, p in (("Codex", home / ".codex" / "config.toml"), ("Grok", home / ".grok" / "config.toml")):
@@ -226,9 +240,13 @@ def registration_report() -> dict[str, str]:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         if f"[mcp_servers.{MCP_NAME}]" not in text:
-            out[app] = "not registered"
+            agg = [m.group(1).strip('"') for m in
+                   re.finditer(r"^\s*\[mcp_servers\.([A-Za-z0-9_.\"-]+?)\]", text, re.M)]
+            agg = [n for n in agg if "toolbox" in n.lower()]
+            out[app] = f"via {', '.join(agg)} (aggregator)" if agg else "not registered"
         else:
             out[app] = "registered" if _paths_in(text, [str(SCRIPT)]) else "stale path"
+
     kimi = home / ".kimi-code" / "mcp.json"
     if kimi.exists():
         try:

@@ -62,7 +62,7 @@ class HermesRoundTrip(unittest.TestCase):
         self.td.cleanup()
 
     def test_configure_restore(self):
-        rec = dict(common.DEFAULTS)
+        rec = dict(common.DEFAULTS, hermes_wiring="on")  # opt-in (0.8.0)
         rec["base_url"] = common.base_url(rec)
         found = hermes.profiles()
         self.assertEqual(sorted(n for n, _ in found), sorted(self.names))

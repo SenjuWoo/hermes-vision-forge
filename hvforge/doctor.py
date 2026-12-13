@@ -87,10 +87,13 @@ def print_status() -> int:
     print(f"Search  SauceNAO key {'set' if x['saucenao_key'] else 'not set (saucenao-key)'}; IQDB, ascii2d, trace.moe, Yandex, E-Hentai need none")
     for h in s["hermes"]:
         mode = "" if h["image_input_mode"] == "auto" else f" image_input_mode={h['image_input_mode']}"
-        state = ("wired" if h["wired"] else "NOT wired") if h.get("declared", True) else \
-            ("not in set (provider vision)" if not h["wired"] else "wired (outside set)")
+        if h["wired"]:
+            state = "local model (opt-in: attached images are read by the 9B and passed as text)"
+        else:
+            state = "provider vision (local vision over MCP/CLI)"
         print(f"Hermes  [{h['profile']}] {state}"
               f" (provider={h['provider'] or '-'}, base_url={h['base_url'] or '-'}){mode}")
+
     for app, state in s.get("clients", {}).items():
         print(f"Client  {app}: {state}")
     return 0
@@ -169,31 +172,45 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
     hx = hermes_exe()
     rep = wiring_report(rec)
     if not rep:
-        add("hermes", "warn", "no Hermes profiles found", "install Hermes Agent, then: python hermes_vision.py configure")
+        add("hermes", "warn", "no Hermes profiles found",
+            "install Hermes Agent, then: python hermes_vision.py configure --profiles all")
     else:
-        decl = [h for h in rep if h["declared"]]
-        unwired = [h["profile"] for h in decl if not h["wired"]]
-        stray = [h["profile"] for h in rep if not h["declared"] and h["wired"]]
-        scope = ("all profiles" if len(decl) == len(rep) else
-                 f"declared set {', '.join(h['profile'] for h in decl)} (others keep their provider's vision)")
-        add("hermes wiring", "ok" if not unwired and not stray else "warn",
-            f"{len(decl) - len(unwired)}/{len(decl)} wired; {scope}"
-            + (f"; not wired: {', '.join(unwired)}" if unwired else "")
-            + (f"; wired outside the set: {', '.join(stray)}" if stray else ""),
-            "python hermes_vision.py configure")
+        wired = [h["profile"] for h in rep if h["wired"]]
+        if wired:
+            add("hermes image input", "warn",
+                f"local model replaces the provider's vision in {', '.join(wired)} (opt-in): attached images are "
+                "read by the local 9B and handed to the main model as text, which is weaker and slower than a "
+                "frontier model's own vision for UI, text and ordinary images",
+                "python hermes_vision.py restore (or install --no-wire-hermes); the MCP tools keep working")
+        elif rec.get("hermes_wiring") == "on":
+            add("hermes image input", "warn", "wiring is on but no profile points at the local server",
+                "python hermes_vision.py configure --profiles all")
+        else:
+            add("hermes image input", "ok",
+                "each profile keeps its provider's vision (recommended); local vision is used on demand through "
+                "the MCP tools and the CLI")
         native = [h["profile"] for h in rep if h["image_input_mode"] == "native"]
-        if native:
-            add("hermes image mode", "warn", f"agent.image_input_mode=native in {', '.join(native)}: attached images "
-                "go straight to the main (cloud) model and skip local vision",
-                "hermes config set agent.image_input_mode auto")
+        if native and wired:
+            add("hermes image mode", "warn", f"agent.image_input_mode=native in {', '.join(native)}: attached "
+                "images skip the wired local model and go straight to the main model",
+                "hermes config set agent.image_input_mode auto (or leave it: native is the stronger route)")
         add("hermes cli", "ok" if hx else "warn", hx or "not on PATH", "needed for configure/restore")
+
+    from .autostart import autostart_installed
+    add("autostart", "ok" if not autostart_installed() else "warn",
+        "off — the server starts on the first call and its weights leave VRAM after "
+        f"{rec.get('sleep_idle_seconds')} s idle" if not autostart_installed() else
+        "server starts at logon (opt-in) and holds the GPU while loaded; a resident server can disturb "
+        "desktop capture (computer-use)",
+        "delete the Startup shortcut, or re-run install without --autostart")
     lb = _lens_browser()
+
     add("lens browser", "ok" if lb else "warn", lb or "no Edge/Chrome/Brave/Chromium found",
         "install Edge or Chrome, or set HERMES_VISION_BROWSER (vision_lens and the ascii2d engine need it)")
     for app, state in registration_report().items():
         if app == "skills":
             add("skill", "ok" if state != "none" else "warn", f"installed in: {state}", "python hermes_vision.py register")
-        elif state != "registered":
+        elif state != "registered" and not state.startswith("via "):
             add(f"mcp {app}", "warn", state, "python hermes_vision.py register")
         else:
             add(f"mcp {app}", "ok", state)
