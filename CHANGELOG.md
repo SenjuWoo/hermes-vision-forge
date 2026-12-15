@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.9.0 — 2026-12-15
+
+Agent-first pass: the launchers and the CLI keep their promises to an AI
+caller, doctor tells forge health apart from what the PC has, and a release
+has one documented path.
+
+**Fixed**
+- **`START-VISION.bat` / `STOP-VISION.bat` pass their arguments on.**
+  `start-vision --help` used to start the server and load the model;
+  now `--help`, `/?` and `--version` print and exit without loading
+  anything, every other argument reaches `hermes_vision.py start|stop`, the
+  exit code comes back, and a failed start is no longer re-run blindly
+  through `py -3`. They (and `INSTALL.bat`) pause only for a double-click:
+  never with arguments, never when stdin is not a console, never with
+  `HVF_NO_PAUSE=1`. `HERMES_VISION_PYTHON` picks the interpreter.
+- **Health probes answer "down" in 0.3 s.** A refused loopback port cost
+  ~2 s per HTTP probe on Windows; a socket pre-probe now skips the request.
+  `doctor` with the server down: 4.7 s measured before, ~1 s after.
+- **Doctor: a missing model file is a named warning, not a red forge.** It
+  names the file and the exact restore command (`download`, which re-fetches
+  the pinned revision and checks its sha256), says what still works, and
+  drops the cached hash of any file that is gone so the install record never
+  vouches for it. A corrupt file is still a FAIL. Doctor also saves the
+  record when it changes (an in-place edit hid every change before).
+- **Doctor: an idle server is normal.** Since 0.8.0 the server starts on the
+  first call, so "down" is OK unless Hermes image input is wired to it.
+- `--help` no longer lists `swap-back ==SUPPRESS==`; the internal command
+  still runs for the accurate model's idle watcher.
+- A missing model file now tells you to run `download` everywhere (the
+  server said `install`).
+- A Codex/Grok `[mcp_servers.toolbox.env]` sub-table no longer counts as a
+  second aggregator (`via toolbox, toolbox.env`).
+- `saucenao-key` refuses without a console instead of waiting on a hidden
+  prompt; set `HERMES_VISION_SAUCENAO_KEY` for non-interactive use.
+
+**Added**
+- `capabilities [--full]`: every command, its `--json` support, which ones
+  load the GPU, and the exit codes, as JSON under 8 KB.
+- `--json` on `start`, `stop`, `restart`, `test`, `cache`,
+  `install-accurate`, `register`, `unregister` and `version`. JSON output is
+  compact when piped, and progress lines go to stderr under `--json`.
+- A usage error under `--json` is one envelope on stdout
+  (`{"ok":false,"error":"usage","message","fix","next"}`), stderr empty,
+  exit 2; `next` names the subcommand's `--help`. A runtime failure under
+  `--json` is an envelope too (exit 1).
+- `install-accurate --remove`: stops the accurate model, deletes its files
+  (~17.6 GB at Q4_K_M) and drops its keys from the install record.
+- Doctor reports installed routing-skill copies that drift from the source
+  by content hash, and configured paths (`HERMES_VISION_BACKROOM_ROOT`,
+  `HERMES_VISION_BROWSER`) that no longer exist.
+- `HERMES-VISION.cmd`: the full CLI from any folder.
+- `AGENTS.md` (the agent contract) and `CLAUDE.md` pointing at it;
+  `docs/RELEASE.md` and `tools/build_release.py` for the release ZIP.
+- `uabs-companion.json` lists the new launcher and every agent verb.
+
+**Tests**
+- New: agent contract (byte ceilings for `capabilities`, `doctor --json`,
+  `status --json`; usage envelope; `--help` starts nothing), the `.bat`
+  launchers (forwarding, exit code, no pause off a console, `INSTALL.bat
+  --dry-run`), fast health probe, doctor's missing-model warning and record
+  pruning, skill drift, `install-accurate --remove`, the release archive
+  holding every file the docs name, and a public-text guard. CI runs
+  `INSTALL.bat --dry-run` and the release-archive build.
+
 ## 0.8.1 — 2026-12-13
 
 Coordination with the Ultimate AI Starter Bundle (uabs v8.69.2+): the bundle
