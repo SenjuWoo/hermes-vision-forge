@@ -225,8 +225,10 @@ python hermes_vision.py batch ./dataset --sidecar both --trigger mychar   # LoRA
 python hermes_vision.py cache [--clear]                    # answer cache size / clear it
 ```
 
-Every command takes `--json` for machine-readable output and `--fresh` to
-skip the cache.
+These commands take `--json` for machine-readable output (compact when
+piped) and the image commands take `--fresh` to skip the cache;
+`python hermes_vision.py capabilities` lists which command takes what. AI
+agents start at [AGENTS.md](AGENTS.md).
 
 `describe` exits 2 if the answer is still declined after its one direct
 retry, so scripts can tell.
@@ -238,6 +240,7 @@ retry, so scripts can tell.
 | `install [--model qwen35-9b\|qwen3vl-8b] [--quant q8_0\|q6_k\|q4_k_m] [--wire-hermes] [--autostart] [--no-taggers] [--accurate [q4_k_m\|iq3_m]] [--no-register] [--dry-run]` | Detect, download + verify, serve, register AI clients, taggers, smoke-test (Hermes wiring and autostart are opt-in) |
 | `install-taggers` | Add the local booru taggers to an existing install |
 | `install-accurate [--quant q4_k_m\|iq3_m]` | Download the accurate model (Q4_K_M on 16 GB cards, IQ3_M below) |
+| `install-accurate --remove` | Stop the accurate model, delete its files (~17.6 GB at Q4_K_M) and drop its keys from the install record; the default model is untouched |
 | `identify IMAGE [--local] [--no-describe] [--engines …]` | Taggers + reverse search + grounded caption in parallel, one verdict |
 | `tags IMAGE… [--general 0.45] [--character 0.5] [--top N]` | Booru tags, rating and characters from the local taggers |
 | `search IMAGE [--engines …\|all] [--full]` | Reverse image search (SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai; `all` adds Lens) |
@@ -255,14 +258,18 @@ retry, so scripts can tell.
 | `mcp` | Run the stdio MCP server (what clients launch) |
 | `register [--apps claude,codex,grok,kimi] [--skill]` / `unregister` | Add/remove the MCP server (the routing skill only with `--skill`, or by naming `skills` in `--apps`) |
 | `status [--json]` | GPU, files, server, Hermes wiring, client registration |
-| `doctor [--json] [--deep]` | Every check with the fix for each failure; `--deep` re-hashes the model |
+| `doctor [--json] [--deep]` | Every check with the fix for each problem; `--deep` re-hashes the model. A missing model file is a warning with the restore command, an idle server is normal |
+| `capabilities [--full]` | Every command, its `--json` support and the exit codes, as JSON (for AI agents) |
 | `configure [--profiles all\|name,name]` | Opt in: wire these Hermes profiles' `auxiliary.vision` to the local server |
 | `restore` | Put Hermes `auxiliary.vision` back as it was (turns wiring off); remove autostart |
 | `uninstall [--purge]` | restore + unregister + stop; `--purge` also deletes models and runtime |
 
-All commands are `python hermes_vision.py <command>`. Double-click
-equivalents: `INSTALL.bat`, `START-VISION.bat`, `STOP-VISION.bat`
-(`start-hidden.vbs` for a windowless start).
+All commands are `python hermes_vision.py <command>`; `HERMES-VISION.cmd
+<command>` runs the same CLI from any folder. Double-click equivalents:
+`INSTALL.bat`, `START-VISION.bat`, `STOP-VISION.bat` (`start-hidden.vbs`
+for a windowless start). The `.bat` files pass their arguments on
+(`START-VISION.bat --help` prints the help and loads nothing) and pause at
+the end only when double-clicked (set `HVF_NO_PAUSE=1` to never pause).
 
 Environment switches: `HERMES_VISION_NO_AUTOSTART=1` (never start the
 server on demand), `HERMES_VISION_NO_SWAP=1` (share the GPU instead of
@@ -430,10 +437,12 @@ Kept separate:
   image loading, Hermes YAML reading, client-config editing, file lock,
   CLI, the Google Lens page parser on a fixture page, the reverse-search
   parsers (IQDB, SauceNAO, trace.moe, Yandex, E-Hentai, ascii2d), the
-  tagger merge, the accurate-model record and server arguments, and the MCP
-  protocol over a real subprocess), an install
-  `--dry-run`, and `doctor --json`. CodeQL analyses the Python and the
-  workflows.
+  tagger merge, the accurate-model record and server arguments, the MCP
+  protocol over a real subprocess, the agent contract in AGENTS.md, the
+  `.bat` launchers, the release archive contents and a public-text guard),
+  `INSTALL.bat --dry-run`, a release-archive build, and `doctor --json`.
+  CodeQL analyses the Python and the workflows. Releases follow
+  [docs/RELEASE.md](docs/RELEASE.md).
 - **Opt-in integration** (`HVF_HERMES_IT=1 python -m unittest
   tests.test_hermes_it`): configure → idempotent re-run → restore through
   the real Hermes CLI on throwaway profiles.

@@ -70,6 +70,9 @@ bigger 26B model, a second opinion, slower; not more accurate on average).
 "{{PYTHON}}" "{{SCRIPT}}" batch "<folder>" [--sidecar both --trigger word] [--limit N]
 ```
 
+Every command, its `--json` support and the exit codes:
+`"{{PYTHON}}" "{{SCRIPT}}" capabilities`.
+
 ## Notes
 
 - The first model call after boot or 10 idle minutes loads the model

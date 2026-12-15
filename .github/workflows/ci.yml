@@ -22,14 +22,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile
-        run: python -m compileall -q hermes_vision.py hvforge tests
+        run: python -m compileall -q hermes_vision.py hvforge tests tools
       - name: Unit + CLI + MCP protocol tests (no GPU, no network)
         run: python -m unittest discover -s tests -v
-      - name: Dry-run install plan
-        run: python hermes_vision.py install --dry-run
+      - name: Dry-run install plan (the documented installer)
+        shell: cmd
+        env:
+          HVF_NO_PAUSE: "1"
+          HERMES_VISION_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: INSTALL.bat --dry-run
+      - name: Release archive builds and holds the entry point
+        run: python tools/build_release.py --allow-dirty --check --out "${{ runner.temp }}/dist"
       - name: Doctor runs on a clean machine (reports, must not crash)
         run: |
           python hermes_vision.py doctor --json > doctor.json
