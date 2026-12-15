@@ -2,13 +2,31 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 
 from . import __version__
-from .common import DEFAULTS, MODELS, load_record, log, model_spec, save_record
+from .common import DEFAULTS, MODELS, dumps, load_record, log, model_spec, save_record, set_protocol_stdout
 
 QUANT_CHOICES = ["q8_0", "q6_k", "q4_k_m"]
+ENTRY = "python hermes_vision.py"
+EXIT_CODES = {"0": "ok", "1": "the action failed (doctor: verdict FAIL)",
+              "2": "usage error; describe/verify: the model declined; identify/lens/search: nothing found",
+              "130": "interrupted"}
+
+
+class UsageError(Exception):
+    def __init__(self, message: str, command: str | None):
+        super().__init__(message)
+        self.command = command
+
+
+class Parser(argparse.ArgumentParser):
+    """argparse that raises instead of exiting, so main() can answer a usage
+    error as one JSON envelope under --json (stdout only, exit 2)."""
+
+    def error(self, message):
+        parts = self.prog.split()
+        raise UsageError(message, parts[1] if len(parts) > 1 else None)
 
 
 def _settings_args(p: argparse.ArgumentParser) -> None:
@@ -252,7 +270,7 @@ def _print(text: str) -> None:
 
 def _emit(r: dict, as_json: bool) -> None:
     if as_json:
-        _print(json.dumps({k: v for k, v in r.items() if k != "text"}, indent=2, ensure_ascii=False))
+        _print(dumps({k: v for k, v in r.items() if k != "text"}, ensure_ascii=False))
     else:
         _print(r["text"])
 
@@ -313,6 +331,12 @@ def cmd_saucenao_key(args) -> int:
         set_saucenao_key("")
         log("SauceNAO key removed")
         return 0
+    from .common import stdin_is_console
+    if not stdin_is_console():
+        # No prompt on an agent path: getpass would read the console behind a redirected stdin.
+        log("saucenao-key needs a person at a terminal (hidden prompt). Non-interactive: set "
+            "HERMES_VISION_SAUCENAO_KEY for the calling process instead — nothing changed")
+        return 2
     import getpass
     key = getpass.getpass("SauceNAO api key (input hidden; saucenao.com > Account > api): ").strip()
     if not key:
@@ -326,11 +350,15 @@ def cmd_saucenao_key(args) -> int:
     return 0
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hermes_vision.py",
-                                 description="Hermes-Vision-Forge: local vision for Hermes and any AI tool")
+def build_parser() -> Parser:
+    ap = Parser(prog="hermes_vision.py",
+                description="Hermes-Vision-Forge: local vision for Hermes and any AI tool. "
+                            "Agents: start with `capabilities` and `doctor --json`.")
     ap.add_argument("--version", action="version", version=f"Hermes-Vision-Forge {__version__}")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")
+    p = sub.add_parser("capabilities", help="every command, its --json support and the exit codes (JSON, < 8 KB)")
+    p.add_argument("--full", action="store_true", help="also each command's usage line")
+    p.add_argument("--json", action="store_true", help="accepted; the output is always JSON")
 
     p = sub.add_parser("install", help="download + verify, start server, register AI clients, smoke-test "
                                        "(Hermes wiring and autostart are opt-in)")
@@ -368,13 +396,17 @@ def main(argv=None) -> int:
     p.add_argument("--profiles", metavar="all|NAME,NAME",
                    help="profiles to wire (default: the recorded set, or all). Omitted set = every profile")
 
-    sub.add_parser("start", help="start the vision server (hidden); adopts one that is already loading")
-    sub.add_parser("stop", help="stop the vision server and free its VRAM")
-    sub.add_parser("restart", help="stop, then start the vision server")
-    p = sub.add_parser("test", help="vision smoke test")
+    for name, text in (("start", "start the vision server (hidden; loads the model on the GPU); adopts one that "
+                                 "is already loading"),
+                       ("stop", "stop the vision server and free its VRAM"),
+                       ("restart", "stop, then start the vision server (loads the model)")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--json", action="store_true", help="machine-readable result")
+    p = sub.add_parser("test", help="vision smoke test (loads the model on the GPU)")
     p.add_argument("--full", action="store_true", help="also probe a photographic case")
     p.add_argument("--image", help="also probe your own image file")
     p.add_argument("--expect", default="", help="comma-separated words the --image answer must contain")
+    p.add_argument("--json", action="store_true", help="machine-readable verdict (log lines go to stderr)")
     p = sub.add_parser("identify", help="characters, source, description and tags in one call")
     p.add_argument("image", help="path, URL, data URI, 'clipboard' or 'screen'")
     p.add_argument("--local", action="store_true", help="no web search: the image stays on this machine")
@@ -427,12 +459,20 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("cache", help="answer cache: stats, or --clear")
     p.add_argument("--clear", action="store_true")
-    p = sub.add_parser("saucenao-key", help="store your free SauceNAO api key (hidden prompt)")
+    p.add_argument("--json", action="store_true", help="accepted; the output is always JSON")
+    p = sub.add_parser("saucenao-key", help="store your free SauceNAO api key (hidden prompt; non-interactive: "
+                                            "set HERMES_VISION_SAUCENAO_KEY)")
     p.add_argument("--clear", action="store_true", help="remove the stored key")
     sub.add_parser("install-taggers", help="download/export the local booru taggers (WD EVA02 + Kagami-24k)")
-    p = sub.add_parser("install-accurate", help="download the accurate model (UNSEEN Gemma-4-26B-A4B NSFW)")
+    p = sub.add_parser("install-accurate", help="download the accurate model (UNSEEN Gemma-4-26B-A4B NSFW), "
+                                                "or --remove it")
     p.add_argument("--quant", choices=["q4_k_m", "iq3_m"], help="default: q4_k_m on 16 GB+, iq3_m below")
-    sub.add_parser("swap-back", help=argparse.SUPPRESS)
+    p.add_argument("--remove", action="store_true",
+                   help="stop it, delete its files (~17.6 GB at q4_k_m) and drop its keys from the install record")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    # Internal (the accurate model's idle watcher spawns it): no help= keeps it
+    # out of the command list, the metavar keeps it out of the usage line.
+    sub.add_parser("swap-back")
     sub.add_parser("mcp", help="run the stdio MCP server (for AI clients)")
     p = sub.add_parser("register", help="register the MCP server with Claude Code, Codex, Grok, Kimi "
                                         "(clients already reached through the uabs-toolbox aggregator keep that route; "
@@ -441,8 +481,10 @@ def main(argv=None) -> int:
     p.add_argument("--skill", action="store_true",
                    help="also install the hermes-vision routing skill into provider skill dirs "
                         "(default: not installed — the Ultimate AI Starter Bundle parks this skill by design)")
+    p.add_argument("--json", action="store_true", help="machine-readable report")
     p = sub.add_parser("unregister", help="remove the MCP server + skill from AI clients")
     p.add_argument("--apps")
+    p.add_argument("--json", action="store_true", help="machine-readable report")
     p = sub.add_parser("status", help="GPU, files, server, Hermes wiring, client registration")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("doctor", help="diagnose problems and print the fix for each")
@@ -452,8 +494,74 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("uninstall", help="restore Hermes, unregister clients, stop server, remove autostart")
     p.add_argument("--purge", action="store_true", help="also delete downloaded models and runtime (~10 GB)")
-    sub.add_parser("version", help="print the version")
-    args = ap.parse_args(argv)
+    p = sub.add_parser("version", help="print the version")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    return ap
+
+
+def _commands(ap: argparse.ArgumentParser, with_help: bool = False) -> dict:
+    """Public subcommands (the ones with a help line), in declaration order:
+    name -> parser, or name -> (parser, help line)."""
+    sub = next(a for a in ap._actions if isinstance(a, argparse._SubParsersAction))
+    return {ca.dest: ((sub.choices[ca.dest], ca.help) if with_help else sub.choices[ca.dest])
+            for ca in sub._choices_actions}
+
+
+def capabilities(full: bool = False) -> dict:
+    ap = build_parser()
+    cmds = []
+    for name, (p, text) in _commands(ap, with_help=True).items():
+        opts = {s for a in p._actions for s in a.option_strings}
+        row = {"name": name, "json": "--json" in opts, "help": text}
+        if full:
+            row["usage"] = " ".join(p.format_usage().split())[len("usage: "):]
+        cmds.append(row)
+    return {"forge": "Hermes-Vision-Forge", "version": __version__, "entry": ENTRY,
+            "first": [f"{ENTRY} doctor --json", f"{ENTRY} status --json"],
+            "gate": "python -m unittest discover -s tests",
+            "gpu_loads": ["start", "restart", "test", "describe", "verify", "identify (without --no-describe)",
+                          "lens --describe", "batch with caption/describe ops", "install"],
+            "policy": "last-resort vision: read the image yourself first; this runs on demand and is never "
+                      "the default route",
+            "exit_codes": EXIT_CODES, "commands": cmds,
+            "more": f"{ENTRY} <command> --help" + ("" if full else f"; {ENTRY} capabilities --full adds usage")}
+
+
+def _usage_envelope(err: UsageError, ap: argparse.ArgumentParser, argv: list[str]) -> dict:
+    import difflib
+    cmd = err.command
+    if cmd is None:  # top-level errors (e.g. unrecognized arguments) still name the subcommand typed
+        names = _commands(ap)
+        cmd = next((a for a in argv if not a.startswith("-")), None)
+        cmd = cmd if cmd in names else None
+    if cmd is None:
+        import re
+        m = re.search(r"invalid choice: '([^']*)'", str(err))
+        guess = difflib.get_close_matches(m.group(1), list(_commands(ap)), n=1) if m else []
+        nxt = f"{ENTRY} {guess[0]} --help" if guess else f"{ENTRY} capabilities"
+    else:
+        nxt = f"{ENTRY} {cmd} --help"
+    return {"ok": False, "error": "usage", "message": str(err),
+            "fix": "correct the arguments; the next command shows the valid ones", "next": nxt}
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    want_json = "--json" in argv
+    ap = build_parser()
+    try:
+        args = ap.parse_args(argv)
+    except UsageError as e:
+        if want_json:
+            _print(dumps(_usage_envelope(e, ap, argv)))
+        else:
+            target = _commands(ap).get(e.command) if e.command else ap
+            (target or ap).print_usage(sys.stderr)
+            print(f"{(target or ap).prog}: error: {e}", file=sys.stderr)
+        return 2
+    as_json = bool(getattr(args, "json", False))
+    if as_json:
+        set_protocol_stdout(True)  # progress lines go to stderr; stdout carries one JSON document
 
     try:
         return _dispatch(args)
@@ -461,6 +569,10 @@ def main(argv=None) -> int:
         log("interrupted")
         return 130
     except Exception as e:
+        if as_json:
+            _print(dumps({"ok": False, "error": type(e).__name__, "message": str(e),
+                          "fix": "read the message; doctor names the fix for setup problems",
+                          "next": f"{ENTRY} doctor --json"}, ensure_ascii=False))
         log(f"ERROR: {e}")
         return 1
 
@@ -485,21 +597,43 @@ def _dispatch(args) -> int:
         configure(load_record())
         return 0
 
+    if c == "capabilities":
+        _print(dumps(capabilities(args.full)))
+        return 0
     if c in ("start", "stop", "restart"):
         from .server import start_server, stop_server
         rec = load_record()
+        out: dict = {"ok": True, "command": c}
         if c in ("stop", "restart"):
-            log(stop_server(rec))
+            out["stopped"] = stop_server(rec)
+            log(out["stopped"])
             from .server import sibling
             other = sibling(rec)
             if other and c == "stop":
-                log(f"accurate model: {stop_server(other)}")
+                out["accurate"] = stop_server(other)
+                log(f"accurate model: {out['accurate']}")
         if c in ("start", "restart"):
-            log(start_server(rec))
+            out["started"] = start_server(rec)
+            log(out["started"])
+        if args.json:
+            from .server import server_info
+            out["server"] = server_info(load_record())
+            _print(dumps(out))
         return 0
     if c == "test":
+        import time as _time
+        from .common import TESTS_OUT
         from .smoke import smoke_test
-        return smoke_test(full=args.full, image=args.image, expect=[w for w in args.expect.split(",") if w.strip()])
+        t0 = _time.time()
+        rc = smoke_test(full=args.full, image=args.image, expect=[w for w in args.expect.split(",") if w.strip()])
+        if args.json:
+            from .common import read_json
+            evidence = TESTS_OUT / "smoke.json"
+            fresh = evidence.exists() and evidence.stat().st_mtime >= t0 - 1
+            doc = read_json(evidence, {}) if fresh else {}
+            _print(dumps({"ok": rc == 0, "exit": rc, "checks": doc.get("checks"), "seconds": doc.get("seconds"),
+                          "evidence": "tests_out/smoke.json" if fresh else None}))
+        return rc
     if c in ("describe", "verify"):
         return cmd_describe(args)
     if c == "identify":
@@ -509,9 +643,13 @@ def _dispatch(args) -> int:
     if c == "cache":
         from . import cache
         if args.clear:
-            log(f"cache cleared ({cache.clear()} entries)")
+            n = cache.clear()
+            if args.json:
+                _print(dumps({"ok": True, "cleared": n}))
+            else:
+                log(f"cache cleared ({n} entries)")
         else:
-            print(json.dumps(cache.stats()))
+            _print(dumps(cache.stats()))
         return 0
     if c == "lens":
         return cmd_lens(args)
@@ -527,7 +665,14 @@ def _dispatch(args) -> int:
         return 0
     if c == "install-accurate":
         from . import accurate
-        log(f"accurate model ready ({accurate.install(args.quant)}) — use: describe --accurate IMAGE")
+        if args.remove:
+            r = accurate.remove()
+        else:
+            q = accurate.install(args.quant)
+            log(f"accurate model ready ({q}) — use: describe --accurate IMAGE")
+            r = {"ok": True, "quant": q}
+        if args.json:
+            _print(dumps(r))
         return 0
     if c == "swap-back":
         from .accurate import swap_back_loop
@@ -538,13 +683,15 @@ def _dispatch(args) -> int:
     if c in ("register", "unregister"):
         from .register import register
         apps = {a.strip() for a in args.apps.split(",")} if args.apps else None
-        register(apps, remove=(c == "unregister"),
-                 install_skill=True if getattr(args, "skill", False) else None)
+        report = register(apps, remove=(c == "unregister"),
+                          install_skill=True if getattr(args, "skill", False) else None)
+        if args.json:
+            _print(dumps({"ok": True, "report": report}, ensure_ascii=False))
         return 0
     if c == "status":
         from .doctor import print_status, status_dict
         if args.json:
-            print(json.dumps(status_dict(), indent=2))
+            _print(dumps(status_dict()))
             return 0
         return print_status()
     if c == "doctor":
@@ -563,7 +710,7 @@ def _dispatch(args) -> int:
     if c == "uninstall":
         return cmd_uninstall(args)
     if c == "version":
-        print(__version__)
+        _print(dumps({"forge": "Hermes-Vision-Forge", "version": __version__}) if args.json else __version__)
         return 0
     return 2
 

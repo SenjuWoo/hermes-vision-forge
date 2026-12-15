@@ -2,16 +2,33 @@
 no Hermes CLI calls, no model load."""
 from __future__ import annotations
 
-import json
+import os
 import sys
+from pathlib import Path
 
 from . import __version__
-from .common import LLAMA_BUILD, MODELS_DIR, ROOT, base_url, load_record, model_spec
+from .common import LLAMA_BUILD, MODELS_DIR, ROOT, base_url, dumps, load_record, model_spec
 from .download import find_llama_server, runtime_build, verify
 from .gpu import gpu_used_free_mib, gpu_vram_mib, need_mib, pick_model, pick_quant
 from .hermes import hermes_exe, wiring_report
 from .register import registration_report
 from .server import server_flags, server_info
+
+
+PATH_ENVS = {"HERMES_VISION_BACKROOM_ROOT": "dir", "HERMES_VISION_BROWSER": "file"}
+
+
+def configured_paths_missing() -> list[str]:
+    """Paths the user configured (environment switches) that no longer exist."""
+    out = []
+    for env, kind in PATH_ENVS.items():
+        val = os.environ.get(env)
+        if not val:
+            continue
+        p = Path(val)
+        if not (p.is_dir() if kind == "dir" else p.is_file()):
+            out.append(f"{env} points at a missing {'folder' if kind == 'dir' else 'file'}")
+    return out
 
 
 def _lens_browser() -> str | None:
@@ -114,7 +131,8 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
     else:
         quant = rec["quant"]
         main = MODELS_DIR / rec["main_gguf"]
-        cache = rec.get("verified") or {}
+        cache = dict(rec.get("verified") or {})  # a copy, so a change is seen and saved below
+
         def check_file(path, art):
             # Size + cached hash by default (fast); --deep re-hashes (~2 min for Q8_0 on an HDD).
             if deep:
@@ -124,12 +142,26 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
                 return verify(path, art, cache)
             return path.exists() and path.stat().st_size == art.size
         spec = model_spec(rec)
-        ok_main = check_file(main, spec.quants[quant])
-        ok_proj = check_file(MODELS_DIR / spec.mmproj.name, spec.mmproj)
-        add("model files", "ok" if ok_main and ok_proj else "fail",
-            f"{main.name}: {'ok' if ok_main else 'missing/corrupt'}; mmproj: {'ok' if ok_proj else 'missing/corrupt'}"
-            + ("" if deep else " (sha256 cached from download; --deep re-hashes)"),
-            "python hermes_vision.py download")
+        proj = MODELS_DIR / spec.mmproj.name
+        # The record must not vouch for a file that is gone: drop its cached hash.
+        for name in [n for n in cache if not (MODELS_DIR / n).exists()]:
+            cache.pop(name)
+        files = [(main, spec.quants[quant]), (proj, spec.mmproj)]
+        gone = [(p, a) for p, a in files if not p.exists()]
+        bad = [p for p, a in files if p.exists() and not check_file(p, a)]
+        if bad:
+            add("model files", "fail", f"{', '.join(p.name for p in bad)}: corrupt (size or sha256 differs from "
+                "the pin)", "python hermes_vision.py download")
+        elif gone:
+            gb = sum(a.gb for _, a in gone)
+            add("model files", "warn",
+                f"{', '.join(p.name for p, _ in gone)} not on disk: local describe/identify captions/verify "
+                "are unavailable until restored; taggers, search and lens still work. The fix re-fetches "
+                f"{gb:.1f} GB from the pinned {spec.repo}@{spec.revision[:8]} and checks its sha256",
+                "python hermes_vision.py download")
+        else:
+            add("model files", "ok", f"{main.name} + {proj.name}"
+                + ("" if deep else " (sha256 cached from download; --deep re-hashes)"))
         exe = find_llama_server()
         build = runtime_build(exe) if exe else None
         add("runtime", "ok" if build == LLAMA_BUILD else "fail", f"llama-server build {build} (pinned {LLAMA_BUILD})",
@@ -137,10 +169,16 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
         info = server_info(rec)
         x = _extras(rec)
         swapped = info["state"] != "ok" and x["accurate"].get("state") in ("ok", "loading")
-        add("server", "ok" if info["state"] == "ok" or swapped else "warn",
-            f"{info['state']} at {base_url(rec)}" + (" (accurate model swapped in; the default comes back after "
-                                                      f"{rec.get('accurate_idle_restore_seconds')} s idle)" if swapped else ""),
-            "python hermes_vision.py start (Hermes images fail while it is down)")
+        wired_on = rec.get("hermes_wiring") == "on"
+        if info["state"] in ("ok", "loading") or swapped:
+            add("server", "ok", f"{info['state']} at {base_url(rec)}" + (
+                " (accurate model swapped in; the default comes back after "
+                f"{rec.get('accurate_idle_restore_seconds')} s idle)" if swapped else ""))
+        elif wired_on:
+            add("server", "warn", f"{info['state']} at {base_url(rec)}; Hermes image input is wired to it (opt-in)",
+                "python hermes_vision.py start (wired Hermes profiles cannot read images while it is down)")
+        else:
+            add("server", "ok", f"idle at {base_url(rec)} (starts on the first MCP/CLI call)")
         add("taggers", "ok" if x["taggers"]["installed"] else "warn",
             "WD EVA02 2026 + Kagami-24k" if x["taggers"]["installed"] else "not installed (vision_tags / `tags` need them)",
             "python hermes_vision.py install-taggers")
@@ -219,14 +257,24 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
                     "reachable over MCP/CLI)",
                     "opt in to also install the forge skill: python hermes_vision.py register --skill")
             else:
-                add("skill", "ok", f"installed in: {state}")
+                from .register import skill_drift
+                drift = [root for root, same in skill_drift().items() if not same]
+                if drift:
+                    add("skill", "warn", f"installed copy differs from the source by content hash in: "
+                        f"{', '.join(drift)}", "python hermes_vision.py register --skill")
+                else:
+                    add("skill", "ok", f"installed in: {state} (content hash matches the source)")
         elif state != "registered" and not state.startswith("via "):
             add(f"mcp {app}", "warn", state, "python hermes_vision.py register")
         else:
             add(f"mcp {app}", "ok", state)
+    missing_paths = configured_paths_missing()
+    add("configured paths", "warn" if missing_paths else "ok",
+        "; ".join(missing_paths) if missing_paths else "every configured path exists",
+        "fix or unset the named environment variable")
     worst = "fail" if any(c["level"] == "fail" for c in checks) else ("warn" if any(c["level"] == "warn" for c in checks) else "ok")
     if as_json:
-        print(json.dumps({"verdict": worst, "forge_version": __version__, "checks": checks}, indent=2))
+        print(dumps({"verdict": worst, "forge_version": __version__, "checks": checks}))
     else:
         for c in checks:
             tag = {"ok": " OK ", "warn": "WARN", "fail": "FAIL"}[c["level"]]

@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import socket
 import subprocess
 import time
 import urllib.error
@@ -35,8 +36,24 @@ SLOTS_UNKNOWN_GRACE_S = 60  # /slots unreadable this long -> assume idle
 
 
 # ----------------------------------------------------------------- probes
+CONNECT_PROBE_S = 0.3  # loopback accept() is kernel-level: a loaded or busy server connects well inside this
+
+
+def port_open(port: int, timeout: float = CONNECT_PROBE_S) -> bool:
+    """A raw TCP connect to 127.0.0.1. Windows retries SYN on a refused
+    loopback port, so an HTTP request to a closed port costs ~2 s; this
+    answers 'nothing listening' in at most `timeout`."""
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def health(port: int, timeout: float = 3) -> str:
     """'ok' (serving), 'loading' (503), or 'down' (nothing answering)."""
+    if not port_open(port):
+        return "down"
     try:
         with local_urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
             return "ok" if r.status == 200 else "down"
@@ -417,7 +434,7 @@ def _start_locked(rec: dict) -> str:
             kill(p)
         time.sleep(2)
     if not main_gguf.exists() or not mmproj.exists():
-        raise RuntimeError(f"model files missing ({main_gguf.name} / {mmproj.name}) — run: python hermes_vision.py install")
+        raise RuntimeError(f"model files missing ({main_gguf.name} / {mmproj.name}) — run: python hermes_vision.py download")
     exe = ensure_runtime()
     note = "; ".join(x for x in (evict_sibling(rec), make_room(rec)) if x)
     args = build_server_args(exe, rec, main_gguf, mmproj)

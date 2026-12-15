@@ -51,6 +51,51 @@ def install(quant: str | None = None) -> str:
     return quant
 
 
+def _stop_accurate(rec: dict) -> str:
+    """Stop the accurate server on its own port if one runs (never the default)."""
+    from .server import health, is_llama, port_pids, stop_server
+    try:
+        arec = accurate_record(rec)
+    except RuntimeError:  # record lost the quant: stop by port only
+        arec = dict(rec, role="accurate", port=int(rec["accurate_port"]))
+    port = int(arec["port"])
+    if health(port) == "down" and not [p for p in port_pids(port) if is_llama(p)]:
+        return "not running"
+    return stop_server(arec)
+
+
+def remove() -> dict:
+    """Delete the accurate model's files (every pinned quant + its projector),
+    drop its keys from the install record and report the bytes freed. The
+    default model, its record keys and the Backroom contract are untouched."""
+    from .common import MODELS_DIR
+    rec = load_record()
+    spec = ACCURATE_MODELS[ACCURATE_MODEL]
+    stopped = _stop_accurate(rec) if rec.get("accurate_quant") else "not installed"
+    names = [a.name for a in spec.quants.values()] + [spec.mmproj.name]
+    removed, freed = [], 0
+    for name in names:
+        p = MODELS_DIR / name
+        for f in (p, p.with_name(p.name + ".part")):
+            if f.exists():
+                size = f.stat().st_size
+                f.unlink()
+                removed.append(f.name)
+                freed += size
+    verified = dict(rec.get("verified") or {})
+    popped = [n for n in names if verified.pop(n, None) is not None]
+    changed = bool(popped) or bool(rec.get("accurate_quant"))
+    if changed and rec["exists"]:
+        rec["verified"] = verified
+        rec["accurate_quant"] = None
+        save_record(rec)
+    LAST_USE.unlink(missing_ok=True)
+    log(f"accurate model removed: {len(removed)} file(s), {freed / 1e9:.2f} GB freed; server {stopped}"
+        if removed or changed else "accurate model was not installed — nothing removed")
+    return {"ok": True, "removed": removed, "freed_bytes": freed, "record_keys_dropped": popped
+            + (["accurate_quant"] if changed else []), "server": stopped}
+
+
 def mark_used() -> None:
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     LAST_USE.write_text(str(time.time()), encoding="utf-8")

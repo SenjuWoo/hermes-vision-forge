@@ -125,6 +125,23 @@ def render_skill() -> str:
     return body.replace("{{PYTHON}}", cmd.replace("\\", "/")).replace("{{SCRIPT}}", str(SCRIPT).replace("\\", "/"))
 
 
+def skill_drift() -> dict[str, bool]:
+    """Installed skill copies vs the rendered source, by sha256 of the content
+    (never a version stamp): {skill root's parent folder name: matches}."""
+    import hashlib
+    want = hashlib.sha256(render_skill().encode("utf-8")).hexdigest()
+    out: dict[str, bool] = {}
+    for root in skill_roots():
+        dest = root / SKILL_NAME / "SKILL.md"
+        if dest.exists():
+            try:  # text mode: the copy is written with the platform's line endings
+                got = hashlib.sha256(dest.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+            except (OSError, UnicodeDecodeError):
+                got = ""
+            out[root.parent.name] = got == want
+    return out
+
+
 def _cli(exe: str, *args: str, timeout: int = 120):
     path = shutil.which(exe)
     if not path:
@@ -135,9 +152,12 @@ def _cli(exe: str, *args: str, timeout: int = 120):
 def _toml_aggregators(text: str) -> list[str]:
     """Names of `[mcp_servers.<name>]` sections whose name contains 'toolbox'
     (an aggregator such as uabs-toolbox proxying several MCP servers)."""
-    return [m.group(1).strip('"') for m in
-            re.finditer(r"^\s*\[mcp_servers\.([A-Za-z0-9_.\"-]+?)\]", text, re.M)
-            if "toolbox" in m.group(1).lower()]
+    out: list[str] = []
+    for m in re.finditer(r"^\s*\[mcp_servers\.(\"[^\"]+\"|[A-Za-z0-9_-]+)(\.[^\]]*)?\]", text, re.M):
+        name = m.group(1).strip('"')  # `[mcp_servers.toolbox.env]` is a sub-table of `toolbox`
+        if "toolbox" in name.lower() and name not in out:
+            out.append(name)
+    return out
 
 
 def _via(aggs: list[str]) -> str:

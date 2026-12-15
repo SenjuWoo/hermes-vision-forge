@@ -232,6 +232,33 @@ def log(msg: str) -> None:
             pass
 
 
+def stdin_is_console() -> bool:
+    """True only when a person can type into stdin. On Windows, isatty() is
+    also True for NUL, so the console mode is asked for instead."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+            mode = ctypes.c_ulong()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()),
+                                                              ctypes.byref(mode)))
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def dumps(obj, ensure_ascii: bool = True) -> str:
+    """JSON for stdout: indented for a person at a terminal, compact when piped
+    (an agent parsing it pays for every byte)."""
+    try:
+        tty = sys.stdout is not None and sys.stdout.isatty()
+    except (AttributeError, ValueError, OSError):
+        tty = False
+    if tty:
+        return json.dumps(obj, indent=2, ensure_ascii=ensure_ascii)
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=ensure_ascii)
+
+
 def rotate(path: Path, max_bytes: int) -> None:
     """Keep one previous generation (`<name>.1`) once a log passes max_bytes."""
     try:
