@@ -6,8 +6,9 @@
     "install": "INSTALL.bat (python hermes_vision.py install)",
     "markers": ["hermes_vision.py", "hvforge/cli.py"],
     "doctor": ["python", "hermes_vision.py", "doctor"],
-    "launchers": ["INSTALL.bat", "START-VISION.bat", "STOP-VISION.bat"],
-    "capabilities": ["describe", "verify", "mcp", "status", "doctor"],
+    "launchers": ["INSTALL.bat", "START-VISION.bat", "STOP-VISION.bat", "HERMES-VISION.cmd"],
+    "capabilities": ["capabilities", "identify", "describe", "verify", "tags", "search", "lens", "batch",
+                     "mcp", "status", "doctor"],
     "platforms": ["windows"]
   }
 }
