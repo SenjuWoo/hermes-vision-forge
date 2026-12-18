@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "owner": "hermes-vision-forge",
+  "upstreams": [
+    {
+      "id": "llama-cpp",
+      "kind": "manual",
+      "source": "https://github.com/ggml-org/llama.cpp/releases (bNNNN build tags, all published as prereleases)",
+      "tested": "b13056",
+      "adopt": "hvforge/common.py",
+      "note": "Pinned Windows Vulkan build (LLAMA_TAG, LLAMA_ZIP with size and SHA-256). Releases/latest is the unrelated v1.x line, so the b-series must be compared by tag."
+    },
+    {
+      "id": "onnxruntime",
+      "kind": "pypi",
+      "source": "onnxruntime",
+      "tested": "1.32.0",
+      "adopt": "hvforge/tagger.py",
+      "note": "Tagger venv runtime pin (RUNTIME_PKGS)."
+    },
+    {
+      "id": "numpy",
+      "kind": "pypi",
+      "source": "numpy",
+      "tested": "2.5.5",
+      "adopt": "hvforge/tagger.py",
+      "note": "Tagger venv runtime pin (RUNTIME_PKGS)."
+    },
+    {
+      "id": "pillow",
+      "kind": "pypi",
+      "source": "pillow",
+      "tested": "13.0.0",
+      "adopt": "hvforge/tagger.py",
+      "note": "Tagger venv runtime pin (RUNTIME_PKGS)."
+    },
+    {
+      "id": "timm",
+      "kind": "pypi",
+      "source": "timm",
+      "tested": "1.0.32",
+      "adopt": "hvforge/tagger.py",
+      "note": "One-off WD EVA02 ONNX export venv pin; removed after export."
+    },
+    {
+      "id": "safetensors",
+      "kind": "pypi",
+      "source": "safetensors",
+      "tested": "0.8.0",
+      "adopt": "hvforge/tagger.py",
+      "note": "One-off WD EVA02 ONNX export venv pin; removed after export."
+    },
+    {
+      "id": "onnx",
+      "kind": "pypi",
+      "source": "onnx",
+      "tested": "1.23.2",
+      "adopt": "hvforge/tagger.py",
+      "note": "One-off WD EVA02 ONNX export venv pin; removed after export."
+    },
+    {
+      "id": "onnxscript",
+      "kind": "pypi",
+      "source": "onnxscript",
+      "tested": "0.7.2",
+      "adopt": "hvforge/tagger.py",
+      "note": "One-off WD EVA02 ONNX export venv pin; removed after export."
+    },
+    {
+      "id": "torch",
+      "kind": "pypi",
+      "source": "torch",
+      "tested": "2.15.0",
+      "adopt": "hvforge/tagger.py",
+      "note": "CPU wheel from the PyTorch CPU index, export venv only; removed after export."
+    },
+    {
+      "id": "model-qwen35-9b",
+      "kind": "manual",
+      "source": "huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
+      "tested": "0a41c68809d375475f954be12ba7c40efa56c2a9",
+      "adopt": "hvforge/common.py",
+      "note": "Default vision model, pinned Hugging Face revision; tested is the commit sha."
+    },
+    {
+      "id": "model-qwen3vl-8b",
+      "kind": "manual",
+      "source": "huggingface.co/HauhauCS/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive",
+      "tested": "131a3da6324520b0471196ed0012386d701543a6",
+      "adopt": "hvforge/common.py",
+      "note": "Alternative vision model, pinned Hugging Face revision."
+    },
+    {
+      "id": "model-gemma4-26b",
+      "kind": "manual",
+      "source": "huggingface.co/Jommarn/UNSEEN_Gemma_4_26B_NSFW-GGUF",
+      "tested": "44ce2d32c9633e672d26b002ad08426cd7bf4dd4",
+      "adopt": "hvforge/common.py",
+      "note": "Optional accurate model, pinned Hugging Face revision."
+    },
+    {
+      "id": "tagger-wd-eva02",
+      "kind": "manual",
+      "source": "huggingface.co/ashen-sensored/wd-eva02-tagger-2026-canary",
+      "tested": "c45a59a3f17c0ca6066072b1c213e0c12a90e242",
+      "adopt": "hvforge/tagger.py",
+      "note": "Booru tagger weights, pinned revision, exported to ONNX locally."
+    },
+    {
+      "id": "tagger-kagami-24k",
+      "kind": "manual",
+      "source": "huggingface.co/Redstonexs/kagami-24k",
+      "tested": "fbf04252c68c9cbf03c8b343e537e3cd7594c8a1",
+      "adopt": "hvforge/tagger.py",
+      "note": "Booru tagger ONNX, pinned revision."
+    },
+    {
+      "id": "web-google-lens",
+      "kind": "manual",
+      "source": "https://lens.google.com",
+      "tested": "unpinned",
+      "adopt": "hvforge/lens.py",
+      "note": "Scraped via a headless system browser; the DOM parser can break when the page changes."
+    },
+    {
+      "id": "web-saucenao",
+      "kind": "manual",
+      "source": "https://saucenao.com",
+      "tested": "unpinned",
+      "adopt": "hvforge/websearch.py",
+      "note": "Reverse image search API; the response shape could change."
+    },
+    {
+      "id": "web-iqdb",
+      "kind": "manual",
+      "source": "https://iqdb.org",
+      "tested": "unpinned",
+      "adopt": "hvforge/websearch.py",
+      "note": "Reverse image search page that is parsed; the markup could change."
+    },
+    {
+      "id": "web-ascii2d",
+      "kind": "manual",
+      "source": "https://ascii2d.net",
+      "tested": "unpinned",
+      "adopt": "hvforge/websearch.py",
+      "note": "Reverse image search page behind a Cloudflare check; the markup could change."
+    },
+    {
+      "id": "web-tracemoe",
+      "kind": "manual",
+      "source": "https://api.trace.moe",
+      "tested": "unpinned",
+      "adopt": "hvforge/websearch.py",
+      "note": "Anime scene search API, with AniList links; the response shape could change."
+    },
+    {
+      "id": "web-yandex",
+      "kind": "manual",
+      "source": "https://yandex.com/images",
+      "tested": "unpinned",
+      "adopt": "hvforge/websearch.py",
+      "note": "Reverse image search page; the markup could change."
+    },
+    {
+      "id": "web-ehentai",
+      "kind": "manual",
+      "source": "https://e-hentai.org",
+      "tested": "unpinned",
+      "adopt": "hvforge/websearch.py",
+      "note": "Image lookup endpoint; the form or response could change."
+    },
+    {
+      "id": "hermes-agent",
+      "kind": "manual",
+      "source": "https://github.com/NousResearch/hermes-agent",
+      "tested": "unpinned",
+      "adopt": "hvforge/hermes.py",
+      "note": "Optional; the config shape it wires could change upstream."
+    },
+    {
+      "id": "chromium-browser",
+      "kind": "manual",
+      "source": "Chromium-based browser (Edge, Chrome, Brave)",
+      "tested": "unpinned",
+      "adopt": "hvforge/cdp.py",
+      "note": "Driven over CDP by cdp.py and lens.py; the protocol could change."
+    }
+  ]
+}
