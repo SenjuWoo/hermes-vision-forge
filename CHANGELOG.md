@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.3 — 2026-12-18
+
+Pin update.
+
+**Changed**
+- **onnx 1.23.2 -> 1.24.0** for the one-off WD EVA02 ONNX export
+  (throwaway venv, removed after the export). The export script ran
+  unchanged with the other pins on CPython 3.14: ONNX parity against
+  PyTorch 1.2e-5 (the gate is 1e-3), 39 s, and the new graph gives the same
+  logits as the installed WD EVA02 model (max difference 0). The exporter
+  still writes opset 18 (its request for 17 cannot be down-converted, on
+  1.23.2 as on 1.24.0), so the model the runtime loads is unchanged.
+  onnx 1.24 needs CPython 3.11+, the same floor torch already sets for the
+  export; the tagger runtime venv is unchanged.
+
 ## 0.9.2 — 2026-12-18
 
 Agent docs.

@@ -41,9 +41,10 @@ KG_DIR = TAGGER_DIR / "kagami-24k"
 WD_ONNX = WD_DIR / "model.onnx"
 
 # Runtime venv (always) and the one-off export venv. Pinned; all have
-# Windows/Linux wheels for CPython 3.10-3.14, except torch (3.11+ since 2.15).
+# Windows/Linux wheels for CPython 3.10-3.14, except the export-only torch
+# (3.11+ since 2.15) and onnx (3.11+ since 1.24).
 RUNTIME_PKGS = ["onnxruntime==1.32.0", "numpy==2.5.5", "pillow==13.0.0"]
-EXPORT_PKGS = ["timm==1.0.32", "safetensors==0.8.0", "onnx==1.23.2", "onnxscript==0.7.2",
+EXPORT_PKGS = ["timm==1.0.32", "safetensors==0.8.0", "onnx==1.24.0", "onnxscript==0.7.2",
                "onnxruntime==1.32.0", "numpy==2.5.5", "pillow==13.0.0"]
 TORCH_PKG, TORCH_INDEX = "torch==2.16.0", "https://download.pytorch.org/whl/cpu"
 
