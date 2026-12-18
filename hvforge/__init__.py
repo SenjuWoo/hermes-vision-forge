@@ -3,4 +3,4 @@ for Hermes Agent and any MCP- or shell-capable AI tool, plus free Google Lens,
 reverse image search, local booru taggers and an on-demand larger model.
 The core is stdlib only; the taggers run in their own venv."""
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"

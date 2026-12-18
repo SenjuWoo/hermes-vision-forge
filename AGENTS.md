@@ -44,6 +44,16 @@ server on :8081 to free VRAM. `doctor`, `status`, `capabilities`, `tags`,
 - The local prompts in `hvforge/vision.py` and `hvforge/smoke.py` are direct
   on purpose (adult content is in scope); a test guards their wording.
 
+## Learning loop
+
+- Before working, read `lesson-inbox/` and judge each lesson on its merits:
+  reproduce a defect and fix it with a test, fold in anything else that
+  holds, then close it with `lesson.py done <file> --into "<file or commit>"`
+  (or `--into "rejected: <reason>"`).
+- What you learn about another owner's tool, forge or skill that the next
+  agent should not have to rediscover goes to that owner with the bundle's
+  `lesson.py drop <owner>`; a defect is only one case of that.
+
 ## Records
 
 `CHANGELOG.md` history. Release: `docs/RELEASE.md`. Maintainer-only (not in

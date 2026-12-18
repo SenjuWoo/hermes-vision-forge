@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.2 — 2026-12-18
+
+Agent docs.
+
+**Changed**
+- `AGENTS.md` has a learning-loop rule: read the local `lesson-inbox/`
+  before working and close each lesson on its merits; anything another
+  tool's owner should not have to rediscover goes to that owner with the AI
+  bundle's `lesson.py drop`, not only defects.
+
 ## 0.9.1 — 2026-12-17
 
 Pin update.
