@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.1 — 2026-12-17
+
+Pin update.
+
+**Changed**
+- **torch 2.15.0 -> 2.16.0** for the one-off WD EVA02 ONNX export (CPU
+  wheel, throwaway venv). The export script ran unchanged on 2.16.0 with the
+  other pins: ONNX parity against PyTorch 3e-9 (the gate is 1e-3), 53 s.
+  torch 2.16 removes the TorchScript frontend (`torch.jit.script`/`trace`);
+  the export already uses the `torch.export`-based exporter, so nothing else
+  changes. torch needs CPython 3.11+ (true since 2.15).
+- `upstreams.json`: llama.cpp stays on b13056 with a recorded hold. b13435
+  loads, keeps every server flag the forge passes, and answered through the
+  accurate model, but was slower than b13056 in a same-PC comparison (first
+  answer and warm generation); it is re-checked once the default model is
+  back on disk.
+
 ## 0.9.0 — 2026-12-15
 
 Agent-first pass: the launchers and the CLI keep their promises to an AI

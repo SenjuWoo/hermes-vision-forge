@@ -41,11 +41,11 @@ KG_DIR = TAGGER_DIR / "kagami-24k"
 WD_ONNX = WD_DIR / "model.onnx"
 
 # Runtime venv (always) and the one-off export venv. Pinned; all have
-# Windows/Linux wheels for CPython 3.10-3.14.
+# Windows/Linux wheels for CPython 3.10-3.14, except torch (3.11+ since 2.15).
 RUNTIME_PKGS = ["onnxruntime==1.32.0", "numpy==2.5.5", "pillow==13.0.0"]
 EXPORT_PKGS = ["timm==1.0.32", "safetensors==0.8.0", "onnx==1.23.2", "onnxscript==0.7.2",
                "onnxruntime==1.32.0", "numpy==2.5.5", "pillow==13.0.0"]
-TORCH_PKG, TORCH_INDEX = "torch==2.15.0", "https://download.pytorch.org/whl/cpu"
+TORCH_PKG, TORCH_INDEX = "torch==2.16.0", "https://download.pytorch.org/whl/cpu"
 
 # Thresholds: WD canary's published P=R point for characters is ~0.6; 0.5
 # keeps lookalikes visible with their score. General 0.45 on the merged mean

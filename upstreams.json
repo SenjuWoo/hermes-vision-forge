@@ -8,7 +8,9 @@
       "source": "https://github.com/ggml-org/llama.cpp/releases (bNNNN build tags, all published as prereleases)",
       "tested": "b13056",
       "adopt": "hvforge/common.py",
-      "note": "Pinned Windows Vulkan build (LLAMA_TAG, LLAMA_ZIP with size and SHA-256). Releases/latest is the unrelated v1.x line, so the b-series must be compared by tag."
+      "note": "Pinned Windows Vulkan build (LLAMA_TAG, LLAMA_ZIP with size and SHA-256). Releases/latest is the unrelated v1.x line, so the b-series must be compared by tag (gh api repos/ggml-org/llama.cpp/releases?per_page=1). Stays manual: a new b-build lands several times a day.",
+      "hold": "b13435 checked 2026-12-17: it loads, every server flag the forge passes still exists, and the accurate model answered through the forge, but a same-PC A/B on that model was slower than b13056 (first answer 389 s vs 212 s, warm generation ~10 vs ~13.5 tok/s; Vulkan now compiles shaders on first use, #33639), and the default 9B is not on disk to test (PLAN H1). Lifts when the 9B is restored and an A/B on an idle PC keeps warm speed within 10% and the first answer inside the 300 s vision timeout.",
+      "hold_at": "b13435"
     },
     {
       "id": "onnxruntime",
@@ -70,7 +72,7 @@
       "id": "torch",
       "kind": "pypi",
       "source": "torch",
-      "tested": "2.15.0",
+      "tested": "2.16.0",
       "adopt": "hvforge/tagger.py",
       "note": "CPU wheel from the PyTorch CPU index, export venv only; removed after export."
     },
