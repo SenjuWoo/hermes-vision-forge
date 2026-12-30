@@ -246,7 +246,10 @@ def batch(folder: str, *, ops=("tags", "caption"), out: str | None = None, recur
     dest = Path(out).resolve() if out else root / "hermes-vision.jsonl"
     done, failed, lines = set(), set(), []
     if dest.exists():
-        lines = dest.read_text(encoding="utf-8").splitlines()
+        # "\n" only: splitlines() would also cut a row at the U+2028 a caption may hold
+        lines = dest.read_text(encoding="utf-8").split("\n")
+        if lines[-1] == "":
+            lines.pop()
     for line in lines:
         try:
             old = json.loads(line)
@@ -254,7 +257,8 @@ def batch(folder: str, *, ops=("tags", "caption"), out: str | None = None, recur
         except (ValueError, KeyError):
             pass
     files = _list_images(root, recursive)
-    todo = [p for p in files if str(p) not in done]
+    # untried images first, so a few broken files cannot use up every limit
+    todo = sorted((p for p in files if str(p) not in done), key=lambda p: str(p) in failed)
     if limit:
         todo = todo[:limit]
     retry = failed & {str(p) for p in todo}
@@ -295,7 +299,7 @@ def batch(folder: str, *, ops=("tags", "caption"), out: str | None = None, recur
     r = {"folder": str(root), "output": str(dest), "processed": len(todo), "ok": n_ok, "errors": errors[:20],
          "already_done": len(done), "retried": len(retry), "remaining": left, "total": len(files), "seconds": round(time.time() - t0, 1)}
     r["text"] = (f"BATCH {root.name}: {n_ok}/{len(todo)} done this call in {r['seconds']} s; "
-                 f"{len(done) + len(todo)}/{len(files)} in {dest}"
+                 f"{len(done) + len(todo)}/{len(files)} in {dest}" + (f"; {len(retry)} retried" if retry else "")
                  + (f"; {left} left - call again to continue" if left else "; folder complete")
                  + (f"\nerrors: {'; '.join(errors[:5])}" if errors else ""))
     return r

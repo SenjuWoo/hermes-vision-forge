@@ -209,7 +209,10 @@ class CacheAndApi(unittest.TestCase):
     def test_plan_routes_requests(self):
         from hvforge import cli
         for request, command in (("who is this character", "identify"), ("find the artist and source", "search"),
-                                 ("booru tags please", "tags"), ("caption every image in a folder", "batch")):
+                                 ("booru tags please", "tags"), ("caption every image in a folder", "batch"),
+                                 ("describe this image", "describe"), ("caption this picture", "describe"),
+                                 ("tag this image", "tags"), ("what tags does this have", "tags"),
+                                 ("find the source of this picture", "search")):
             self.assertIn(f" {command} ", cli.plan(request)["next"], request)
         self.assertEqual(cli.plan("zzz")["routes"], [])
 
@@ -231,6 +234,27 @@ class CacheAndApi(unittest.TestCase):
             self.assertEqual((r3["processed"], r3["already_done"]), (0, 1))
             rows = [json.loads(x) for x in Path(d, "hermes-vision.jsonl").read_text(encoding="utf-8").splitlines()]
             self.assertEqual([("error" in r, r["tags"]) for r in rows], [(False, ["1girl"])])
+
+    def test_batch_limit_and_line_separators(self):
+        import tempfile
+        from unittest import mock
+        from hvforge import api
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("a.png", "b.png"):
+                Path(d, n).write_bytes(b"x")
+
+            def fake(imgs, fresh=False):
+                if imgs[0].endswith("a.png"):
+                    raise RuntimeError("broken")
+                return {"results": [{"rating": "general", "characters": [], "tags": [{"name": "x\u2028y"}]}]}
+            with mock.patch.object(api, "tags", fake):
+                first = api.batch(d, ops="tags", limit=1)
+                second = api.batch(d, ops="tags", limit=1)
+                before = Path(d, "hermes-vision.jsonl").read_bytes().split(b"\n")[1]
+                third = api.batch(d, ops="tags", limit=1)
+            self.assertEqual((first["ok"], second["ok"], third["retried"]), (0, 1, 1))
+            self.assertIn("1 retried", third["text"])
+            self.assertEqual(Path(d, "hermes-vision.jsonl").read_bytes().split(b"\n")[0], before)
 
     def test_mcp_legacy_and_format(self):
         from unittest import mock

@@ -244,7 +244,8 @@ retry, so scripts can tell.
 | `identify IMAGE [--local] [--no-describe] [--engines …]` | Taggers + reverse search + grounded caption in parallel, one verdict |
 | `tags IMAGE… [--general 0.45] [--character 0.5] [--top N]` | Booru tags, rating and characters from the local taggers |
 | `search IMAGE [--engines …\|all] [--full]` | Reverse image search (SauceNAO, IQDB, ascii2d, trace.moe, Yandex, E-Hentai; `all` adds Lens) |
-| `batch FOLDER [--ops tags,caption] [--sidecar none\|tags\|caption\|both] [--trigger WORD] [--limit N] [--recursive]` | Tag/caption a folder into JSONL; skips images already done |
+| `batch FOLDER [--ops tags,caption] [--sidecar none\|tags\|caption\|both] [--trigger WORD] [--limit N] [--recursive]` | Tag/caption a folder into JSONL; skips images already done and retries failed ones |
+| `plan "<request>"` | which command fits a request; loads nothing | | | |
 | `cache [--clear]` | Answer cache entries and size, or empty it |
 | `saucenao-key [--clear]` | Store your free SauceNAO key (hidden prompt; `.runtime/keys.json`) |
 | `download [--model …] [--quant …]` | Only fetch/verify the model and runtime |
