@@ -8,8 +8,8 @@
       "source": "https://github.com/ggml-org/llama.cpp/releases (bNNNN build tags, all published as prereleases)",
       "tested": "b13056",
       "adopt": "hvforge/common.py",
-      "note": "Pinned Windows Vulkan build (LLAMA_TAG, LLAMA_ZIP with size and SHA-256). Releases/latest is the unrelated v1.x line, so the b-series must be compared by tag (gh api repos/ggml-org/llama.cpp/releases?per_page=1). Stays manual: a new b-build lands several times a day.",
-      "hold": "b13435 checked 2026-12-17: it loads, every server flag the forge passes still exists, and the accurate model answered through the forge, but a same-PC A/B on that model was slower than b13056 (first answer 389 s vs 212 s, warm generation ~10 vs ~13.5 tok/s; Vulkan now compiles shaders on first use, #33639), and the default 9B is not on disk to test (PLAN H1). Lifts when the 9B is restored and an A/B on an idle PC keeps warm speed within 10% and the first answer inside the 300 s vision timeout.",
+      "note": "Pinned Windows Vulkan build (LLAMA_TAG, LLAMA_ZIP with size and SHA-256). A v1.x release names the nightly build it is made from in its nightly-tag.txt asset (v1.2.0 is b13368); newer b builds are prereleases (gh api repos/ggml-org/llama.cpp/releases?per_page=1). Stays manual: a new b-build lands several times a day.",
+      "hold": "b13435 checked 2026-12-17: it loads, every server flag the forge passes still exists, and the accurate model answered through the forge, but a same-PC A/B on that model was slower than b13056 (first answer 389 s vs 212 s, warm generation ~10 vs ~13.5 tok/s; Vulkan now compiles shaders on first use, #33639), and the default 9B is not on disk to test (PLAN H1). llama.cpp PR 35036, merged 2026-12-22, skips spirv-opt on the NVIDIA driver to cut that first-answer time: repeat the A/B on the first v release after that date. Lifts when the 9B is restored and an A/B on an idle PC keeps warm speed within 10% and the first answer inside the 300 s vision timeout.",
       "hold_at": "b13435"
     },
     {

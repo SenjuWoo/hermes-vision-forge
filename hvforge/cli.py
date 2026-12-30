@@ -457,6 +457,9 @@ def build_parser() -> Parser:
     p.add_argument("--trigger", help="trigger word prepended to sidecar files")
     p.add_argument("--fresh", action="store_true")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("plan", help="which command fits a request (read-only, loads nothing)")
+    p.add_argument("request", nargs="+", help="what you want, in plain words")
+    p.add_argument("--json", action="store_true", help="one JSON document")
     p = sub.add_parser("cache", help="answer cache: stats, or --clear")
     p.add_argument("--clear", action="store_true")
     p.add_argument("--json", action="store_true", help="accepted; the output is always JSON")
@@ -525,6 +528,31 @@ def capabilities(full: bool = False) -> dict:
                       "the default route",
             "exit_codes": EXIT_CODES, "commands": cmds,
             "more": f"{ENTRY} <command> --help" + ("" if full else f"; {ENTRY} capabilities --full adds usage")}
+
+
+# (command, what it gives, words that point to it); the first row wins a tie
+PLAN_ROUTES = (
+    ("batch FOLDER", "tag or caption a whole folder into JSONL and LoRA sidecars, resumable",
+     ("batch", "folder", "dataset", "all", "images", "sidecar")),
+    ("identify IMAGE", "characters, source, description and tags in one call (loads the model; --no-describe does not)",
+     ("who", "identify", "character", "what", "this", "source")),
+    ("search IMAGE", "reverse image search for the source or artist, no model",
+     ("source", "artist", "reverse", "search", "where", "from", "original")),
+    ("tags IMAGE", "booru tags, characters and rating with the local taggers",
+     ("tag", "tags", "booru", "rating", "lora")),
+    ("describe IMAGE", "a written description from the local model (GPU)",
+     ("describe", "caption", "description", "alt", "text")),
+)
+
+
+def plan(request: str) -> dict:
+    import re
+    words = set(re.findall(r"[a-z]+", request.lower()))
+    scored = sorted(((len(words & set(keys)), -i, cmd, gives) for i, (cmd, gives, keys) in enumerate(PLAN_ROUTES)),
+                    reverse=True)
+    routes = [{"command": f"{ENTRY} {cmd}", "gives": gives} for score, _, cmd, gives in scored if score]
+    return {"ok": True, "request": request, "next": routes[0]["command"] if routes else f"{ENTRY} capabilities",
+            "routes": routes}
 
 
 def _usage_envelope(err: UsageError, ap: argparse.ArgumentParser, argv: list[str]) -> dict:
@@ -640,6 +668,13 @@ def _dispatch(args) -> int:
         return cmd_identify(args)
     if c == "batch":
         return cmd_batch(args)
+    if c == "plan":
+        r = plan(" ".join(args.request))
+        if args.json:
+            _print(dumps(r))
+        else:
+            _print("\n".join([f"{x['command']}  - {x['gives']}" for x in r["routes"]] or [r["next"]]))
+        return 0
     if c == "cache":
         from . import cache
         if args.clear:

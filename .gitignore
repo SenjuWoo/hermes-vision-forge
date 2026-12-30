@@ -8,9 +8,6 @@ __pycache__/
 *.part
 *.bak-hermesvision-*
 # local development paperwork (kept on the maintainer machine, not published)
-PLAN.md
-STATE.md
 WORKSPACE_OWNERSHIP.md
-QUALITY.md
 VALIDATION.md
 /lesson-inbox/

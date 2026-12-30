@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0 — 2026-12-30
+
+**Fixed**
+- **`batch` retries images that failed.** A second call used to count a row with
+  an error as done and report success, leaving holes in a dataset. The reply
+  now also says how many were `retried`.
+- **`identify` without the taggers says so** (`errors.tags` and the command that
+  installs them); `doctor` lists the taggers before an install too.
+- The test gate passes in a clone inside the user profile.
+
+**Added**
+- `plan "<request>"`: which command fits, without loading anything.
+
 ## 0.9.3 — 2026-12-18
 
 Pin update.

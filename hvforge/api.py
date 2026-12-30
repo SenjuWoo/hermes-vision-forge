@@ -122,7 +122,7 @@ def identify(image: str, *, web: bool = True, describe_image: bool = True, engin
              fresh: bool = False) -> dict:
     """Everything at once: local tags + characters, reverse search (web=True)
     and a tag-grounded caption, run in parallel and merged into one verdict."""
-    from .tagger import installed as taggers_ready
+    from .tagger import MISSING as TAGGERS_MISSING, installed as taggers_ready
     image = _images(image)[0]  # capture clipboard/screen once for every job
     t0 = time.time()
     out: dict = {"image": image, "errors": {}}
@@ -130,7 +130,9 @@ def identify(image: str, *, web: bool = True, describe_image: bool = True, engin
 
     def do_tags():
         try:
-            if taggers_ready():
+            if not taggers_ready():
+                out["errors"]["tags"] = TAGGERS_MISSING
+            else:
                 r = tags([image], fresh=fresh)["results"][0]
                 out["rating"], out["characters"] = r["rating"], r["characters"]
                 out["tags"] = [t["name"] for t in r["tags"][:40]]
@@ -215,6 +217,14 @@ def _list_images(folder: Path, recursive: bool) -> list[Path]:
     return sorted(p for p in it if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
 
 
+def _is_error_row(line: str, paths: set) -> bool:
+    try:
+        row = json.loads(line)
+        return "error" in row and row["path"] in paths
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def batch(folder: str, *, ops=("tags", "caption"), out: str | None = None, recursive: bool = False,
           limit: int = 0, sidecar: str = "none", trigger: str = "", fresh: bool = False) -> dict:
     """Caption and/or tag a folder of images into JSONL (one line per image).
@@ -234,17 +244,25 @@ def batch(folder: str, *, ops=("tags", "caption"), out: str | None = None, recur
     if sidecar not in ("none", "tags", "caption", "both"):
         raise ValueError("sidecar must be none, tags, caption or both")
     dest = Path(out).resolve() if out else root / "hermes-vision.jsonl"
-    done = set()
+    done, failed, lines = set(), set(), []
     if dest.exists():
-        for line in dest.read_text(encoding="utf-8").splitlines():
-            try:
-                done.add(json.loads(line)["path"])
-            except (ValueError, KeyError):
-                pass
+        lines = dest.read_text(encoding="utf-8").splitlines()
+    for line in lines:
+        try:
+            old = json.loads(line)
+            (failed if "error" in old else done).add(old["path"])
+        except (ValueError, KeyError):
+            pass
     files = _list_images(root, recursive)
     todo = [p for p in files if str(p) not in done]
     if limit:
         todo = todo[:limit]
+    retry = failed & {str(p) for p in todo}
+    if retry:  # drop the old error rows of the images about to run again, atomically
+        keep = [line for line in lines if not _is_error_row(line, retry)]
+        tmp = dest.with_name(dest.name + ".tmp")
+        tmp.write_text("".join(line + "\n" for line in keep), encoding="utf-8")
+        os.replace(tmp, dest)
     t0, n_ok, errors = time.time(), 0, []
     with open(dest, "a", encoding="utf-8") as fh:
         for p in todo:
@@ -275,7 +293,7 @@ def batch(folder: str, *, ops=("tags", "caption"), out: str | None = None, recur
             fh.flush()
     left = len([p for p in files if str(p) not in done]) - len(todo)
     r = {"folder": str(root), "output": str(dest), "processed": len(todo), "ok": n_ok, "errors": errors[:20],
-         "already_done": len(done), "remaining": left, "total": len(files), "seconds": round(time.time() - t0, 1)}
+         "already_done": len(done), "retried": len(retry), "remaining": left, "total": len(files), "seconds": round(time.time() - t0, 1)}
     r["text"] = (f"BATCH {root.name}: {n_ok}/{len(todo)} done this call in {r['seconds']} s; "
                  f"{len(done) + len(todo)}/{len(files)} in {dest}"
                  + (f"; {left} left - call again to continue" if left else "; folder complete")

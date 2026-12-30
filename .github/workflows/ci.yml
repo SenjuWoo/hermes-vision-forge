@@ -29,6 +29,13 @@ jobs:
         run: python -m compileall -q hermes_vision.py hvforge tests tools
       - name: Unit + CLI + MCP protocol tests (no GPU, no network)
         run: python -m unittest discover -s tests -v
+      - name: Tests from a clone inside the user profile
+        shell: pwsh
+        run: |
+          $clone = Join-Path $env:USERPROFILE "hvf-profile-clone"
+          git clone --quiet "$env:GITHUB_WORKSPACE" $clone
+          Set-Location $clone
+          python -m unittest tests.test_public_text -v
       - name: Dry-run install plan (the documented installer)
         shell: cmd
         env:

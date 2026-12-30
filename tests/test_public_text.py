@@ -57,7 +57,9 @@ class PublicText(unittest.TestCase):
         files = tracked_text()
         if not files:
             self.skipTest("not a git checkout")
-        layout = [str(p) for p in ROOT.parents if len(p.parts) > 1 and len(str(p)) >= 8]
+        users = Path.home().parent  # the users root and above are on every PC
+        layout = [str(p) for p in ROOT.parents
+                  if len(p.parts) > 1 and len(str(p)) >= 8 and not users.is_relative_to(p)]
         words = private_words()
         problems = []
         for name, text in files:

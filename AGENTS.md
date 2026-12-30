@@ -56,5 +56,5 @@ server on :8081 to free VRAM. `doctor`, `status`, `capabilities`, `tags`,
 
 ## Records
 
-`CHANGELOG.md` history. Release: `docs/RELEASE.md`. Maintainer-only (not in
-the repo): `STATE.md`, `PLAN.md`, `QUALITY.md`.
+`CHANGELOG.md` history. Release: `docs/RELEASE.md`. `STATE.md`, `PLAN.md` and
+`QUALITY.md` are in the repo and left out of the release archive.

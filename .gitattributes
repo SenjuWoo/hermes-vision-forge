@@ -4,3 +4,6 @@
 *.vbs text eol=crlf
 *.png binary
 *.jpg binary
+STATE.md export-ignore
+PLAN.md export-ignore
+QUALITY.md export-ignore

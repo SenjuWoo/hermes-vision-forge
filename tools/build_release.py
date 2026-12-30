@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "Hermes-Vision-Forge"
 EXCLUDE_PREFIXES = (".github/",)
-EXCLUDE_FILES = {".gitattributes", ".gitignore"}
+EXCLUDE_FILES = {".gitattributes", ".gitignore", "STATE.md", "PLAN.md", "QUALITY.md"}
 
 
 def _git(*args: str) -> str:

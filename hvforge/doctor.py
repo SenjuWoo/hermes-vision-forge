@@ -128,6 +128,10 @@ def doctor(as_json: bool = False, deep: bool = False) -> int:
     add("gpu", "ok" if total else "warn", f"{gname} {total} MiB", "install the GPU driver; CPU fallback is very slow")
     if not rec["exists"]:
         add("install", "fail", "no install record", "python hermes_vision.py install")
+        from .tagger import installed as taggers_ready
+        add("taggers", "ok" if taggers_ready() else "warn",
+            "WD EVA02 2026 + Kagami-24k" if taggers_ready() else "not installed (vision_tags / `tags` need them)",
+            "python hermes_vision.py install-taggers")
     else:
         quant = rec["quant"]
         main = MODELS_DIR / rec["main_gguf"]

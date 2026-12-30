@@ -206,6 +206,32 @@ class CacheAndApi(unittest.TestCase):
             self.assertEqual(sorted(r["file"] for r in rows), ["a.png", "b.jpg", "c.webp"])
             self.assertEqual(Path(d, "a.txt").read_text(encoding="utf-8"), "tw\nmiku, 1girl, aqua hair\ncap of a.png")
 
+    def test_plan_routes_requests(self):
+        from hvforge import cli
+        for request, command in (("who is this character", "identify"), ("find the artist and source", "search"),
+                                 ("booru tags please", "tags"), ("caption every image in a folder", "batch")):
+            self.assertIn(f" {command} ", cli.plan(request)["next"], request)
+        self.assertEqual(cli.plan("zzz")["routes"], [])
+
+    def test_batch_retries_failed_images(self):
+        import json
+        import tempfile
+        from unittest import mock
+        from hvforge import api
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "a.png").write_bytes(b"x")
+            good = {"results": [{"rating": "general", "characters": [], "tags": [{"name": "1girl"}]}]}
+            with mock.patch.object(api, "tags", mock.Mock(side_effect=RuntimeError("GPU busy"))):
+                r1 = api.batch(d, ops="tags")
+            self.assertEqual((r1["ok"], len(r1["errors"])), (0, 1))
+            with mock.patch.object(api, "tags", lambda imgs, fresh=False: good):
+                r2 = api.batch(d, ops="tags")
+                r3 = api.batch(d, ops="tags")
+            self.assertEqual((r2["processed"], r2["ok"], r2["retried"], r2["already_done"]), (1, 1, 1, 0))
+            self.assertEqual((r3["processed"], r3["already_done"]), (0, 1))
+            rows = [json.loads(x) for x in Path(d, "hermes-vision.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([("error" in r, r["tags"]) for r in rows], [(False, ["1girl"])])
+
     def test_mcp_legacy_and_format(self):
         from unittest import mock
         from hvforge import mcp

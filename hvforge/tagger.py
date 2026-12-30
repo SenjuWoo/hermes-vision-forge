@@ -77,6 +77,9 @@ def venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+MISSING = "taggers not installed — run: python hermes_vision.py install-taggers"
+
+
 def installed() -> bool:
     return (venv_python(VENV).exists() and WD_ONNX.exists() and (WD_DIR / "model.export.onnx.data").exists() and (WD_DIR / "selected_tags.csv").exists()
             and (KG_DIR / "model_prob.onnx").exists() and (KG_DIR / "selected_tags.csv").exists())
@@ -263,7 +266,7 @@ def tag_images(images: list[str], thresholds: dict | None = None, timeout: float
     from . import cache
     from .vision import load_image
     if not installed():
-        raise RuntimeError("taggers not installed — run: python hermes_vision.py install-taggers")
+        raise RuntimeError(MISSING)
     loaded = [load_image(s) for s in images]
     t0 = time.time()
     # raw scores are cached per image (thresholds apply afterwards, so any
