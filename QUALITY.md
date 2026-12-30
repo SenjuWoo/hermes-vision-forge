@@ -5,7 +5,7 @@ tasks are finished; this file says whether the result is good. Re-assess after
 every release or any change that touches what is scored here.
 
 Version: 0.10.0
-Commit: 2e08e0054d5b
+Commit: 3a06ef47b373
 Date: 2026-12-30
 Assessor: claude-sonnet-5-6, the session that made the changes, from the commands below
 Verdict: usable-with-gaps
